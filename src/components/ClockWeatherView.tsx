@@ -34,7 +34,7 @@ export const ClockWeatherView: React.FC<Props> = ({
   const [cityDraft, setCityDraft] = useState(panel.city || "Praha");
 
   useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 1000);
+    const id = setInterval(() => setNow(new Date()), 15000);
     return () => clearInterval(id);
   }, []);
 

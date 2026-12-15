@@ -117,6 +117,124 @@ pub fn entries_from_paths(paths: &[String]) -> Vec<FileEntry> {
         .collect()
 }
 
+pub fn list_recent_items(recent_launched: &[String], limit: usize) -> Vec<FileEntry> {
+    let mut results = Vec::new();
+    let mut seen_names = std::collections::HashSet::new();
+
+    // 1. Recently launched from DesktopOrganizer (highest priority)
+    for path_str in recent_launched.iter().rev() {
+        if let Some(entry) = entry_from_path(Path::new(path_str)) {
+            let key = entry.display_name.to_lowercase();
+            if seen_names.insert(key) {
+                results.push(entry);
+            }
+        }
+    }
+
+    // 2. Windows Recent folder (%APPDATA%\Microsoft\Windows\Recent)
+    if let Some(roaming) = dirs::config_dir() {
+        let recent_dir = roaming.join("Microsoft").join("Windows").join("Recent");
+        if let Ok(read_dir) = fs::read_dir(&recent_dir) {
+            let mut win_recent: Vec<FileEntry> = read_dir
+                .flatten()
+                .filter_map(|e| entry_from_path(&e.path()))
+                .filter(|e| e.extension == "lnk")
+                .collect();
+            win_recent.sort_by(|a, b| b.modified_ts.cmp(&a.modified_ts));
+            for entry in win_recent {
+                let key = entry.display_name.to_lowercase();
+                if seen_names.insert(key) {
+                    results.push(entry);
+                    if results.len() >= limit {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    results.truncate(limit);
+    results
+}
+
+fn collect_lnk_recursive(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth == 0 {
+        return;
+    }
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in read_dir.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            collect_lnk_recursive(&p, depth - 1, out);
+        } else if p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("lnk"))
+            .unwrap_or(false)
+        {
+            out.push(p);
+        }
+    }
+}
+
+/// Scans Windows Start Menu shortcuts so users can quickly pin installed apps (Word, Excel,
+/// Notion, Blender, Hrot, VS Code, etc.) into their Favorites Dock or App Folders.
+pub fn discover_installed_apps() -> Vec<FileEntry> {
+    let mut roots = vec![PathBuf::from(
+        r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs",
+    )];
+    if let Some(roaming) = dirs::config_dir() {
+        roots.push(
+            roaming
+                .join("Microsoft")
+                .join("Windows")
+                .join("Start Menu")
+                .join("Programs"),
+        );
+    }
+
+    let mut raw_paths = Vec::new();
+    for root in roots {
+        if root.exists() {
+            collect_lnk_recursive(&root, 3, &mut raw_paths);
+        }
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    let mut entries = Vec::new();
+    for p in raw_paths {
+        let name_lower = p
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if name_lower.is_empty()
+            || name_lower.contains("uninstall")
+            || name_lower.contains("odinstal")
+            || name_lower.contains("readme")
+            || name_lower.contains("help")
+            || name_lower.contains("manual")
+            || name_lower.contains("documentation")
+        {
+            continue;
+        }
+        if !seen.insert(name_lower) {
+            continue;
+        }
+        if let Some(fe) = entry_from_path(&p) {
+            entries.push(fe);
+        }
+    }
+
+    entries.sort_by(|a, b| {
+        a.display_name
+            .to_lowercase()
+            .cmp(&b.display_name.to_lowercase())
+    });
+    entries
+}
+
 pub struct CategorizedDesktop {
     pub programs: Vec<String>,
     pub folders: Vec<String>,

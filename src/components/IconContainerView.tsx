@@ -196,6 +196,7 @@ export const IconContainerView: React.FC<Props> = ({
                 onDoubleClick={() => handleOpen(item.path)}
                 onContextMenu={(e) => {
                   e.preventDefault();
+                  e.stopPropagation();
                   setContextMenu({
                     x: Math.min(e.clientX, window.innerWidth - 180),
                     y: Math.min(e.clientY, window.innerHeight - 120),

@@ -1,7 +1,17 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Check, ChevronLeft, ChevronRight, Plus, Trash2 } from "lucide-react";
-import { PanelConfig, TaskItem } from "../types";
+import { listen } from "@tauri-apps/api/event";
+import {
+  Calendar as CalendarIcon,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  MapPin,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
+import { AppSettingsPayload, CalendarEvent, PanelConfig, TaskItem } from "../types";
 import { PanelShell } from "./PanelShell";
 
 interface Props {
@@ -36,12 +46,53 @@ export const CalendarTasksView: React.FC<Props> = ({
 }) => {
   const [selectedDate, setSelectedDate] = useState(() => new Date());
   const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [gcalEvents, setGcalEvents] = useState<CalendarEvent[]>([]);
+  const [hasGoogleCal, setHasGoogleCal] = useState(false);
+  const [loadingCal, setLoadingCal] = useState(false);
+  const [calError, setCalError] = useState<string | null>(null);
   const [newTaskTitle, setNewTaskTitle] = useState("");
+
+  const loadGoogleCalendar = async () => {
+    setLoadingCal(true);
+    setCalError(null);
+    try {
+      const cfg = await invoke<AppSettingsPayload>("get_app_settings");
+      const url = (cfg.settings.googleCalendarIcsUrl || "").trim();
+      setHasGoogleCal(url.length > 0);
+      if (url.length > 0) {
+        const events = await invoke<CalendarEvent[]>("get_calendar_events");
+        setGcalEvents(events);
+      } else {
+        setGcalEvents([]);
+      }
+    } catch (err) {
+      setCalError(String(err));
+    } finally {
+      setLoadingCal(false);
+    }
+  };
 
   useEffect(() => {
     invoke<TaskItem[]>("get_tasks")
       .then(setTasks)
       .catch(() => {});
+
+    loadGoogleCalendar();
+    const timer = setInterval(loadGoogleCalendar, 15 * 60 * 1000);
+
+    let unlisten: (() => void) | undefined;
+    listen("settings-updated", () => {
+      loadGoogleCalendar();
+    })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      clearInterval(timer);
+      if (unlisten) unlisten();
+    };
   }, []);
 
   const persistTasks = async (next: TaskItem[]) => {
@@ -62,7 +113,18 @@ export const CalendarTasksView: React.FC<Props> = ({
     });
   }, [selectedDate]);
 
+  const busyDates = useMemo(() => {
+    const set = new Set<string>();
+    for (const ev of gcalEvents) set.add(ev.date);
+    for (const t of tasks) if (!t.completed) set.add(t.date);
+    return set;
+  }, [gcalEvents, tasks]);
+
   const selectedIso = toIsoDate(selectedDate);
+  const dayEvents = useMemo(
+    () => gcalEvents.filter((e) => e.date === selectedIso),
+    [gcalEvents, selectedIso]
+  );
   const dayTasks = useMemo(
     () => tasks.filter((t) => t.date === selectedIso),
     [tasks, selectedIso]
@@ -113,6 +175,13 @@ export const CalendarTasksView: React.FC<Props> = ({
         <>
           <button
             className="icon-btn"
+            onClick={loadGoogleCalendar}
+            title="Synchronizovat Google Kalendář"
+          >
+            <RefreshCw size={12} className={loadingCal ? "spin" : ""} />
+          </button>
+          <button
+            className="icon-btn"
             onClick={() => shiftWeek(-7)}
             title="Předchozí týden"
           >
@@ -141,7 +210,7 @@ export const CalendarTasksView: React.FC<Props> = ({
         >
           <span>{monthHeader}</span>
           <span
-            style={{ cursor: "pointer", color: "#60a5fa" }}
+            style={{ cursor: "pointer", color: "#93c5fd" }}
             onClick={() => setSelectedDate(new Date())}
           >
             Dnes
@@ -152,6 +221,7 @@ export const CalendarTasksView: React.FC<Props> = ({
           {weekDays.map((d, idx) => {
             const iso = toIsoDate(d);
             const isSelected = iso === selectedIso;
+            const hasActivity = busyDates.has(iso);
             return (
               <button
                 key={iso}
@@ -160,44 +230,80 @@ export const CalendarTasksView: React.FC<Props> = ({
               >
                 <span className="cal-day-name">{DAY_NAMES[idx]}</span>
                 <span className="cal-day-num">{d.getDate()}</span>
+                <span
+                  className="cal-activity-dot"
+                  style={{ opacity: hasActivity ? 1 : 0 }}
+                />
               </button>
             );
           })}
         </div>
 
+        {calError && (
+          <div className="gcal-error-banner" title={calError}>
+            Nepodařilo se načíst Google Kalendář (zkontroluj iCal odkaz v Nastavení).
+          </div>
+        )}
+
         <div className="task-list" style={{ flex: 1, overflowY: "auto" }}>
-          {dayTasks.length === 0 ? (
-            <div className="empty-dropzone" style={{ minHeight: 80 }}>
-              Žádné úkoly na tento den
-            </div>
-          ) : (
-            dayTasks.map((task) => (
-              <div
-                key={task.id}
-                className={`task-card ${task.completed ? "done" : ""}`}
-                onClick={() => toggleTask(task.id)}
-              >
-                <span
-                  className="task-bar"
-                  style={{ backgroundColor: task.accent }}
-                />
-                <div className="task-content">
-                  <div className="task-title">{task.title}</div>
-                  <div className="task-time">{task.timeRange}</div>
+          {dayEvents.map((ev) => (
+            <div key={ev.id} className="task-card gcal-card">
+              <span className="task-bar" style={{ backgroundColor: "#4285f4" }} />
+              <div className="task-content">
+                <div className="task-title">{ev.title}</div>
+                <div className="task-time" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span>{ev.timeRange}</span>
+                  {ev.location && (
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 2, opacity: 0.85 }}>
+                      <MapPin size={10} /> {ev.location}
+                    </span>
+                  )}
                 </div>
-                {task.completed && <Check size={14} color="#34d399" />}
-                <button
-                  className="icon-btn danger"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    removeTask(task.id);
-                  }}
-                  title="Smazat úkol"
-                >
-                  <Trash2 size={12} />
-                </button>
               </div>
-            ))
+              <span className="gcal-badge">Google</span>
+            </div>
+          ))}
+
+          {dayTasks.map((task) => (
+            <div
+              key={task.id}
+              className={`task-card ${task.completed ? "done" : ""}`}
+              onClick={() => toggleTask(task.id)}
+            >
+              <span
+                className="task-bar"
+                style={{ backgroundColor: task.accent }}
+              />
+              <div className="task-content">
+                <div className="task-title">{task.title}</div>
+                <div className="task-time">{task.timeRange}</div>
+              </div>
+              {task.completed && <Check size={14} color="#34d399" />}
+              <button
+                className="icon-btn danger"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  removeTask(task.id);
+                }}
+                title="Smazat úkol"
+              >
+                <Trash2 size={12} />
+              </button>
+            </div>
+          ))}
+
+          {dayEvents.length === 0 && dayTasks.length === 0 && (
+            <div className="empty-dropzone" style={{ minHeight: 74 }}>
+              <div>Žádné události ani úkoly na tento den</div>
+              {!hasGoogleCal && (
+                <button
+                  className="gcal-connect-btn"
+                  onClick={() => invoke("open_settings_cmd").catch(() => {})}
+                >
+                  <CalendarIcon size={12} /> Připojit Google Kalendář
+                </button>
+              )}
+            </div>
           )}
         </div>
 
