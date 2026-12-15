@@ -1,7 +1,5 @@
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import {
   ChevronDown,
   ChevronUp,
@@ -12,13 +10,15 @@ import {
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
-import { AppSettingsPayload, PanelConfig } from "../types";
+import { PanelConfig } from "../types";
+import { useCanvas } from "../context/CanvasContext";
 
 interface PanelShellProps {
   panel: PanelConfig;
   isDragOver?: boolean;
   headerBadge?: React.ReactNode;
   headerActions?: React.ReactNode;
+  extraContextMenu?: (closeMenu: () => void) => React.ReactNode;
   onUpdatePanel: (next: PanelConfig) => Promise<void>;
   onDeletePanel: () => Promise<void>;
   children: React.ReactNode;
@@ -29,10 +29,12 @@ export const PanelShell: React.FC<PanelShellProps> = ({
   isDragOver = false,
   headerBadge,
   headerActions,
+  extraContextMenu,
   onUpdatePanel,
   onDeletePanel,
   children,
 }) => {
+  const { startPanelDrag, setInteractiveOverlay } = useCanvas();
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(panel.title);
   const [isLocked, setIsLocked] = useState(
@@ -43,37 +45,12 @@ export const PanelShell: React.FC<PanelShellProps> = ({
   );
 
   useEffect(() => {
-    invoke<AppSettingsPayload>("get_app_settings")
-      .then((res) => setIsLocked(Boolean(res.settings.lockLayout)))
-      .catch(() => {});
+    if (!panelMenu) return;
+    setInteractiveOverlay(true);
+    return () => setInteractiveOverlay(false);
+  }, [Boolean(panelMenu), setInteractiveOverlay]);
 
-    let unlisten: (() => void) | undefined;
-    listen<AppSettingsPayload>("settings-updated", (event) => {
-      if (event.payload?.settings) {
-        setIsLocked(Boolean(event.payload.settings.lockLayout));
-        if (event.payload.settings.lockLayout) {
-          setEditingTitle(false);
-        }
-      }
-    })
-      .then((fn) => {
-        unlisten = fn;
-      })
-      .catch(() => {});
-
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === "desktop-organizer-settings" && e.newValue) {
-        try {
-          const parsed = JSON.parse(e.newValue);
-          setIsLocked(Boolean(parsed.lockLayout));
-          if (parsed.lockLayout) setEditingTitle(false);
-        } catch {
-          // ignore
-        }
-      }
-    };
-    window.addEventListener("storage", handleStorage);
-
+  useEffect(() => {
     const handleApplied = (e: Event) => {
       const detail = (e as CustomEvent).detail;
       if (detail && typeof detail.lockLayout === "boolean") {
@@ -86,8 +63,6 @@ export const PanelShell: React.FC<PanelShellProps> = ({
     const close = () => setPanelMenu(null);
     window.addEventListener("click", close);
     return () => {
-      if (unlisten) unlisten();
-      window.removeEventListener("storage", handleStorage);
       window.removeEventListener("desktop-settings-applied", handleApplied);
       window.removeEventListener("click", close);
     };
@@ -102,7 +77,7 @@ export const PanelShell: React.FC<PanelShellProps> = ({
       return;
     }
     if (e.button === 0) {
-      getCurrentWindow().startDragging().catch(() => {});
+      startPanelDrag(panel, e);
     }
   };
 
@@ -129,15 +104,7 @@ export const PanelShell: React.FC<PanelShellProps> = ({
   const handleToggleCollapse = async () => {
     setPanelMenu(null);
     if (isLocked) return;
-    const nextCollapsed = !panel.collapsed;
-    const win = getCurrentWindow();
-    const targetHeight = nextCollapsed ? 42 : Math.max(panel.height, 140);
-    try {
-      await win.setSize(new LogicalSize(panel.width, targetHeight));
-    } catch {
-      // ignore in browser preview
-    }
-    await onUpdatePanel({ ...panel, collapsed: nextCollapsed });
+    await onUpdatePanel({ ...panel, collapsed: !panel.collapsed });
   };
 
   const commitTitle = async () => {
@@ -161,7 +128,10 @@ export const PanelShell: React.FC<PanelShellProps> = ({
         e.preventDefault();
         setPanelMenu({
           x: Math.min(e.clientX, Math.max(8, window.innerWidth - 225)),
-          y: Math.min(e.clientY, Math.max(8, window.innerHeight - 175)),
+          y: Math.min(
+            e.clientY,
+            Math.max(8, window.innerHeight - (extraContextMenu ? 215 : 175))
+          ),
         });
       }}
     >
@@ -265,6 +235,12 @@ export const PanelShell: React.FC<PanelShellProps> = ({
           style={{ left: panelMenu.x, top: panelMenu.y, minWidth: 215 }}
           onClick={(e) => e.stopPropagation()}
         >
+          {extraContextMenu && (
+            <>
+              {extraContextMenu(() => setPanelMenu(null))}
+              <div className="context-menu-divider" />
+            </>
+          )}
           {isLocked ? (
             <button
               className="context-menu-item"

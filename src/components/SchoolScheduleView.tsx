@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { GraduationCap, Image as ImageIcon, List, Table2 } from "lucide-react";
 import { AppSettingsPayload, PanelConfig } from "../types";
 import { usePanelActive } from "../hooks/usePanelActive";
@@ -188,11 +187,6 @@ export const SchoolScheduleView: React.FC<Props> = ({
     const nextMode = isWide ? "list" : "grid";
     const nextW = nextMode === "grid" ? 860 : 340;
     const nextH = nextMode === "grid" ? 310 : 410;
-    try {
-      await getCurrentWindow().setSize(new LogicalSize(nextW, nextH));
-    } catch {
-      // ignore outside tauri
-    }
     await onUpdatePanel({
       ...panel,
       viewMode: nextMode,

@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   ArrowLeft,
@@ -18,6 +17,7 @@ import {
   PanelConfig,
   ResolvedFavoritesDock,
 } from "../types";
+import { useCanvas } from "../context/CanvasContext";
 import { PanelShell } from "./PanelShell";
 
 interface Props {
@@ -31,6 +31,7 @@ export const FavoritesDockView: React.FC<Props> = ({
   onUpdatePanel,
   onDeletePanel,
 }) => {
+  const { setInteractiveOverlay } = useCanvas();
   const [dock, setDock] = useState<ResolvedFavoritesDock>({
     pinnedApps: [],
     folders: [],
@@ -43,6 +44,13 @@ export const FavoritesDockView: React.FC<Props> = ({
   const [loadingApps, setLoadingApps] = useState(false);
   const [appQuery, setAppQuery] = useState("");
   const [isDragOver, setIsDragOver] = useState(false);
+
+  const hasModalOpen = Boolean(openFolderId || pickerTarget);
+  useEffect(() => {
+    if (!hasModalOpen) return;
+    setInteractiveOverlay(true);
+    return () => setInteractiveOverlay(false);
+  }, [hasModalOpen, setInteractiveOverlay]);
 
   const loadDock = async () => {
     try {
@@ -92,41 +100,38 @@ export const FavoritesDockView: React.FC<Props> = ({
   };
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    getCurrentWebview()
-      .onDragDropEvent(async (event) => {
-        if (event.payload.type === "over" || event.payload.type === "enter") {
-          setIsDragOver(true);
-        } else if (event.payload.type === "leave") {
-          setIsDragOver(false);
-        } else if (event.payload.type === "drop") {
-          setIsDragOver(false);
-          const dropped = event.payload.paths;
-          if (!dropped.length) return;
-          const raw = toRawData(dock);
-          if (openFolderId) {
-            const folder = raw.folders.find((f) => f.id === openFolderId);
-            if (folder) {
-              for (const p of dropped) {
-                if (!folder.paths.includes(p)) folder.paths.push(p);
-              }
-            }
-          } else {
-            for (const p of dropped) {
-              if (!raw.pinnedApps.includes(p)) raw.pinnedApps.push(p);
-            }
-          }
-          await persistRaw(raw);
-        }
-      })
-      .then((fn) => {
-        unlisten = fn;
-      })
-      .catch(() => {});
-    return () => {
-      if (unlisten) unlisten();
+    const onDragOver = (e: Event) => {
+      const detail = (e as CustomEvent<{ panelId: string | null }>).detail;
+      setIsDragOver(detail?.panelId === panel.id);
     };
-  }, [dock, openFolderId]);
+    const onFileDrop = async (e: Event) => {
+      const detail = (e as CustomEvent<{ panelId: string; paths: string[] }>).detail;
+      if (detail?.panelId !== panel.id) return;
+      setIsDragOver(false);
+      const dropped = detail.paths;
+      if (!dropped.length) return;
+      const raw = toRawData(dock);
+      if (openFolderId) {
+        const folder = raw.folders.find((f) => f.id === openFolderId);
+        if (folder) {
+          for (const p of dropped) {
+            if (!folder.paths.includes(p)) folder.paths.push(p);
+          }
+        }
+      } else {
+        for (const p of dropped) {
+          if (!raw.pinnedApps.includes(p)) raw.pinnedApps.push(p);
+        }
+      }
+      await persistRaw(raw);
+    };
+    window.addEventListener("canvas-drag-over", onDragOver);
+    window.addEventListener("canvas-file-drop", onFileDrop);
+    return () => {
+      window.removeEventListener("canvas-drag-over", onDragOver);
+      window.removeEventListener("canvas-file-drop", onFileDrop);
+    };
+  }, [panel.id, dock, openFolderId]);
 
   const openPicker = async (target: "root" | string) => {
     setPickerTarget(target);

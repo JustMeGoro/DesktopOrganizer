@@ -1,6 +1,6 @@
 [package]
 name = "desktop-organizer"
-version = "1.0.0"
+version = "1.1.0"
 description = "Smart glassmorphic desktop container organizer for Windows"
 authors = ["Adrian"]
 edition = "2021"

@@ -1,7 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { BatteryCharging, Cpu, HardDrive, MemoryStick } from "lucide-react";
+import {
+  Battery,
+  BatteryCharging,
+  Cpu,
+  EyeOff,
+  HardDrive,
+  MemoryStick,
+} from "lucide-react";
 import { AppSettingsPayload, PanelConfig, SystemStats } from "../types";
 import { usePanelActive } from "../hooks/usePanelActive";
 import { PanelShell } from "./PanelShell";
@@ -67,11 +74,71 @@ export const SystemMonitorView: React.FC<Props> = ({
     return () => clearInterval(id);
   }, [isActive]);
 
+  const handleToggleBattery = async () => {
+    const nextVal = !showBattery;
+    setShowBattery(nextVal);
+    try {
+      const current = await invoke<AppSettingsPayload>("get_app_settings");
+      const nextPayload: AppSettingsPayload = {
+        ...current,
+        settings: {
+          ...current.settings,
+          showBatteryInMonitor: nextVal,
+        },
+      };
+      await invoke("update_app_settings", { payload: nextPayload });
+      try {
+        localStorage.setItem(
+          "desktop-organizer-settings",
+          JSON.stringify(nextPayload.settings)
+        );
+      } catch {
+        // ignore storage errors
+      }
+    } catch {
+      // ignore outside tauri
+    }
+  };
+
   return (
     <PanelShell
       panel={panel}
       onUpdatePanel={onUpdatePanel}
       onDeletePanel={onDeletePanel}
+      headerActions={
+        <button
+          className={`icon-btn ${showBattery ? "" : "toggle-off"}`}
+          onClick={handleToggleBattery}
+          title={
+            showBattery
+              ? "Skrýt baterii v tomto widgetu"
+              : "Zobrazit baterii v tomto widgetu"
+          }
+        >
+          {showBattery ? <BatteryCharging size={13} /> : <Battery size={13} />}
+        </button>
+      }
+      extraContextMenu={(closeMenu) => (
+        <button
+          className="context-menu-item"
+          onClick={() => {
+            closeMenu();
+            handleToggleBattery();
+          }}
+        >
+          {showBattery ? (
+            <>
+              <EyeOff size={13} />
+              Skrýt baterii v tomto widgetu
+            </>
+          ) : (
+            <>
+              <BatteryCharging size={13} color="#34d399" />
+              Zobrazit baterii v tomto widgetu
+            </>
+          )}
+        </button>
+      )}
     >
       <div className="panel-body sysmon-body">
         {!stats ? (

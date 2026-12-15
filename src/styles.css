@@ -266,6 +266,22 @@ body,
   color: #fca5a5;
 }
 
+.icon-btn.toggle-off {
+  position: relative;
+  opacity: 0.55;
+}
+
+.icon-btn.toggle-off::after {
+  content: "";
+  position: absolute;
+  width: 14px;
+  height: 1.5px;
+  background: currentColor;
+  transform: rotate(-45deg);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
 /* Search Bar */
 .search-bar {
   padding: 6px 10px;
@@ -516,6 +532,12 @@ body,
   background: rgba(239, 68, 68, 0.22);
 }
 
+.context-menu-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
 /* Clock & Weather Widget — fits any window size with zero clipping or scrollbars */
 .clock-weather-grid {
   container-type: size;
@@ -554,14 +576,14 @@ body,
 }
 
 .clock-year {
-  font-size: clamp(9.5px, 13cqh, 15px);
+  font-size: clamp(9.5px, min(13cqh, 9cqw), 15px);
   line-height: 1.1;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .clock-time {
-  font-size: clamp(19px, 38cqh, 58px);
+  font-size: clamp(18px, min(38cqh, 28cqw), 58px);
   font-weight: 700;
   letter-spacing: -0.025em;
   font-variant-numeric: tabular-nums;
@@ -570,7 +592,7 @@ body,
 }
 
 .clock-date {
-  font-size: clamp(10px, 14cqh, 16px);
+  font-size: clamp(10px, min(14cqh, 10cqw), 16px);
   line-height: 1.15;
   color: var(--text-secondary);
   text-transform: capitalize;
@@ -591,11 +613,12 @@ body,
     rgba(255, 255, 255, 0.04) 100%
   );
   border: 1px solid rgba(255, 255, 255, 0.16);
-  padding: clamp(5px, 9cqh, 13px) clamp(8px, 8cqw, 14px);
+  padding: clamp(6px, 9cqh, 14px) clamp(9px, 7cqw, 16px);
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
   justify-content: space-between;
-  gap: 2px;
+  gap: clamp(6px, 5cqw, 14px);
   position: relative;
   overflow: hidden;
 }
@@ -608,39 +631,50 @@ body,
   );
 }
 
-.weather-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+.weather-info {
+  flex: 1 1 auto;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: clamp(2px, 5cqh, 6px);
 }
 
 .weather-icon-wrap {
+  flex: 0 0 auto;
+  width: clamp(30px, min(56cqh, 30cqw), 74px);
+  height: clamp(30px, min(56cqh, 30cqw), 74px);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 35% 30%,
+    rgba(255, 255, 255, 0.14),
+    rgba(255, 255, 255, 0.03) 72%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.1);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.22));
 }
 
 .weather-icon-wrap svg {
-  width: clamp(15px, 23cqh, 34px);
-  height: clamp(15px, 23cqh, 34px);
+  width: 62%;
+  height: 62%;
+  stroke-width: 1.9;
 }
 
 .weather-desc {
-  font-size: clamp(10px, 14cqh, 16px);
+  font-size: clamp(10px, min(14cqh, 10cqw), 16px);
   line-height: 1.15;
   color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
-  text-align: right;
 }
 
 .weather-temp {
-  font-size: clamp(19px, 38cqh, 56px);
+  font-size: clamp(18px, min(38cqh, 28cqw), 56px);
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1;
@@ -658,8 +692,8 @@ body,
   border: none;
   background: transparent;
   color: var(--text-primary);
-  opacity: 0.9;
-  font-size: clamp(10px, 14cqh, 16px);
+  opacity: 0.88;
+  font-size: clamp(10px, min(13cqh, 9.5cqw), 15px);
   line-height: 1.15;
   font-family: inherit;
   padding: 0;
@@ -669,6 +703,47 @@ body,
   cursor: pointer;
   min-width: 0;
   max-width: 100%;
+}
+
+.weather-city-btn svg {
+  width: clamp(9px, min(12cqh, 9cqw), 14px);
+  height: clamp(9px, min(12cqh, 9cqw), 14px);
+  flex-shrink: 0;
+}
+
+/* Tall & narrow weather card: stack icon centered above temp & info */
+@container (max-width: 145px) and (min-height: 115px) {
+  .weather-card {
+    flex-direction: column-reverse;
+    justify-content: center;
+    text-align: center;
+    gap: clamp(4px, 6cqh, 10px);
+  }
+  .weather-info {
+    align-items: center;
+    width: 100%;
+  }
+  .weather-meta {
+    justify-content: center;
+  }
+  .weather-icon-wrap {
+    width: clamp(32px, min(32cqh, 46cqw), 62px);
+    height: clamp(32px, min(32cqh, 46cqw), 62px);
+  }
+}
+
+/* Ultra-short weather strip: keep everything neatly aligned on a compact row */
+@container (max-height: 76px) {
+  .weather-card {
+    padding: 4px 10px;
+  }
+  .weather-desc {
+    display: none;
+  }
+  .weather-icon-wrap {
+    width: clamp(26px, 68cqh, 44px);
+    height: clamp(26px, 68cqh, 44px);
+  }
 }
 
 .weather-city-btn span {
@@ -1628,12 +1703,47 @@ body,
   color: rgba(215, 215, 222, 0.65);
 }
 
+.widget-card-subtoggle {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.widget-card-subtoggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: rgba(235, 235, 242, 0.82);
+}
+
 /* Modern pill toggle switch */
 .switch {
   position: relative;
   display: inline-block;
   width: 36px;
   height: 20px;
+}
+
+.switch.switch-sm {
+  width: 30px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.switch.switch-sm .switch-slider::before {
+  width: 12px;
+  height: 12px;
+  left: 2px;
+  top: 2px;
+}
+
+.switch.switch-sm input:checked + .switch-slider::before {
+  transform: translateX(14px);
 }
 
 .switch input {
@@ -3135,4 +3245,162 @@ html.panels-paused *,
 html.panels-paused *::before,
 html.panels-paused *::after {
   animation-play-state: paused !important;
+}
+
+/* ============================================================================
+   Single-Canvas Desktop Architecture (1 WebView2 window hosting all widgets)
+   ============================================================================ */
+.desktop-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: transparent;
+  pointer-events: none;
+}
+
+.canvas-grid-layer {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.canvas-panel-slot {
+  position: absolute;
+  pointer-events: auto;
+  will-change: left, top, width, height, transform, opacity;
+  transition:
+    left 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease;
+}
+
+.canvas-panel-slot.is-dragging {
+  transition: none !important;
+  user-select: none;
+}
+
+.canvas-panel-slot.is-peeked {
+  opacity: 0;
+  pointer-events: none !important;
+}
+
+.desktop-canvas .glass-panel {
+  position: absolute;
+  inset: 1px;
+}
+
+/* 8-direction invisible resize handles around each unlocked panel */
+.resize-handle {
+  position: absolute;
+  z-index: 25;
+  background: transparent;
+}
+
+.resize-handle-n {
+  top: -3px;
+  left: 10px;
+  right: 10px;
+  height: 7px;
+  cursor: ns-resize;
+}
+
+.resize-handle-s {
+  bottom: -3px;
+  left: 10px;
+  right: 10px;
+  height: 7px;
+  cursor: ns-resize;
+}
+
+.resize-handle-e {
+  top: 10px;
+  bottom: 10px;
+  right: -3px;
+  width: 7px;
+  cursor: ew-resize;
+}
+
+.resize-handle-w {
+  top: 10px;
+  bottom: 10px;
+  left: -3px;
+  width: 7px;
+  cursor: ew-resize;
+}
+
+.resize-handle-nw {
+  top: -4px;
+  left: -4px;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+}
+
+.resize-handle-ne {
+  top: -4px;
+  right: -4px;
+  width: 12px;
+  height: 12px;
+  cursor: nesw-resize;
+}
+
+.resize-handle-sw {
+  bottom: -4px;
+  left: -4px;
+  width: 12px;
+  height: 12px;
+  cursor: nesw-resize;
+}
+
+.resize-handle-se {
+  bottom: -4px;
+  right: -4px;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+}
+
+/* Built-in Desktop Peek return pill inside Single-Canvas */
+.canvas-peek-pill-wrap {
+  position: fixed;
+  top: 12px;
+  right: 14px;
+  z-index: 60;
+  pointer-events: auto;
+}
+
+.peek-return-btn {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: linear-gradient(145deg, rgba(28, 30, 38, 0.9), rgba(16, 18, 24, 0.94));
+  color: rgba(255, 255, 255, 0.96);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+
+.peek-return-btn:hover {
+  background: linear-gradient(145deg, rgba(44, 52, 70, 0.95), rgba(22, 26, 38, 0.98));
+  border-color: rgba(56, 189, 248, 0.75);
+  transform: scale(1.03);
+}
+
+.peek-return-btn:active {
+  transform: scale(0.97);
 }

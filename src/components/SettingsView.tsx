@@ -299,8 +299,26 @@ export const SettingsView: React.FC = () => {
       })
       .catch(() => {});
 
+    let unlistenSettings: (() => void) | undefined;
+    listen<AppSettingsPayload>("settings-updated", (event) => {
+      if (event.payload?.settings) {
+        setPayload((prev) => ({
+          ...prev,
+          settings: {
+            ...prev.settings,
+            showBatteryInMonitor: event.payload.settings.showBatteryInMonitor,
+          },
+        }));
+      }
+    })
+      .then((fn) => {
+        unlistenSettings = fn;
+      })
+      .catch(() => {});
+
     return () => {
       if (unlisten) unlisten();
+      if (unlistenSettings) unlistenSettings();
       if (previewTimerRef.current !== null) {
         window.clearTimeout(previewTimerRef.current);
       }
@@ -368,6 +386,35 @@ export const SettingsView: React.FC = () => {
       });
       setPanels(updated);
       flashOk(enabled ? "Widget zapnut" : "Widget skryt");
+    } catch (err) {
+      setStatusMsg({ type: "err", text: String(err) });
+    }
+  };
+
+  const handleToggleBatteryInMonitor = async (enabled: boolean) => {
+    const nextPayload: AppSettingsPayload = {
+      ...payload,
+      settings: {
+        ...payload.settings,
+        showBatteryInMonitor: enabled,
+      },
+    };
+    setPayload(nextPayload);
+    try {
+      await invoke("update_app_settings", { payload: nextPayload });
+      try {
+        localStorage.setItem(
+          "desktop-organizer-settings",
+          JSON.stringify(nextPayload.settings)
+        );
+      } catch {
+        // ignore storage errors
+      }
+      flashOk(
+        enabled
+          ? "Baterie ve Stavu počítače zobrazena"
+          : "Baterie ve Stavu počítače skryta"
+      );
     } catch (err) {
       setStatusMsg({ type: "err", text: String(err) });
     }
@@ -623,6 +670,24 @@ export const SettingsView: React.FC = () => {
                       </div>
                       <div className="widget-catalog-name">{w.name}</div>
                       <div className="widget-catalog-desc">{w.desc}</div>
+                      {w.kind === "system-monitor" && (
+                        <div className="widget-card-subtoggle">
+                          <span className="widget-card-subtoggle-label">
+                            <BatteryCharging size={12} />
+                            Zobrazit baterii uvnitř
+                          </span>
+                          <label className="switch switch-sm">
+                            <input
+                              type="checkbox"
+                              checked={settings.showBatteryInMonitor}
+                              onChange={(e) =>
+                                handleToggleBatteryInMonitor(e.target.checked)
+                              }
+                            />
+                            <span className="switch-slider" />
+                          </label>
+                        </div>
+                      )}
                     </div>
                   );
                 })}

@@ -205,6 +205,20 @@ export interface AppSettingsPayload {
   hideNativeIcons: boolean;
 }
 
+export interface WorkAreaRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface CanvasStatePayload {
+  panels: PanelConfig[];
+  settings: AppearanceSettings;
+  workArea: WorkAreaRect;
+  peekMode: boolean;
+}
+
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
   theme: "gray",
   customFillMode: "gradient",

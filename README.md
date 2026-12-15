@@ -60,9 +60,9 @@ Panels sit natively at the desktop layer (staying pinned through `Win+D` and `Wi
 | **Icon Container** | Drag-and-drop file/app containers with live native Windows icons and auto-categorized desktop sorting |
 | **Folder Portal** | Live-watched portal to any local folder (Desktop, Downloads, Documents, Projects) using `notify` filesystem watchers |
 | **Quick Actions Dock** | Responsive scrollbar-free grid (`8×1`, `4×2`, `2×4`, `1×8`) for Explorer, Terminal, **Desktop Peek**, Recycle Bin, Empty Bin, Windows Settings, Lock PC, and App Settings |
-| **Clock & Weather** | Live clock + date paired with real-time Open-Meteo weather (click city name to change location) |
+| **Clock & Weather** | Live clock + date paired with real-time Open-Meteo weather, adaptive glass weather badge (scales cleanly to any aspect ratio), and clickable city picker |
 | **Calendar & Tasks** | Interactive monthly/weekly calendar, local to-do items, and live **Google Calendar `.ics`** feed sync |
-| **System Monitor** | Real-time CPU, RAM, Disk partitions, and optional Battery bars that auto-stretch to fill any panel shape |
+| **System Monitor** | Real-time CPU, RAM, Disk partitions, and toggleable Battery bar (hideable right from the widget header, right-click menu, or Settings when using the standalone Battery widget) |
 | **Battery** | Standalone battery percentage, charging state, and estimated remaining time via Win32 Power API |
 | **Now Playing (Media)** | System-wide Windows Media Control (WinRT SMTC) for Spotify, YouTube, Chrome, Edge, VLC — play/pause, next/previous, and click the source pill to focus the playing app |
 | **Favorites Dock** | App launcher with auto-discovered Windows Start Menu apps and **iOS-style expandable 2×2 folders** (e.g., Office, School, Creative) |
@@ -152,9 +152,8 @@ The Control Center is organized into 5 tabs:
 flowchart LR
     subgraph UI["Frontend (React 18 + TypeScript + Vite)"]
         direction TB
-        W1["Panel WebView2 Windows\n(React.lazy per-widget chunks)"]
-        W2["Settings Control Center\n(On-demand window)"]
-        W3["Grid Overlay / Peek Pill\n(Spawned only when needed)"]
+        W1["Single Desktop Canvas (desktop-canvas)\n1 shared WebView2 renderer · 14 lazy-loaded widgets\nBuilt-in Grid Guide & Desktop Peek Pill"]
+        W2["Settings Control Center\n(On-demand window — freed on close)"]
     end
 
     subgraph IPC["Tauri v2 Bridge"]
@@ -176,8 +175,10 @@ flowchart LR
 
 ### Key Technical Details
 
-1. **Surviving `Win+D` (Show Desktop) & `Win+M` (Minimize All)**
-   - Every panel window strips `WS_MINIMIZEBOX` (blocks `Win+M`), sets `WS_EX_TOOLWINDOW` (hides from Alt+Tab and Taskbar), attaches its Win32 owner (`GWLP_HWNDPARENT`) to the Windows Desktop host (`Progman`/`WorkerW` parent of `SHELLDLL_DefView`), and places itself at `HWND_BOTTOM`.
+1. **Single-Canvas Architecture & Click-Through Desktop Gaps (v1.1.0)**
+   - Instead of spawning a separate WebView2 renderer process for every widget (which previously used ~1.2 GB RAM across 17 processes), DesktopOrganizer renders **all widgets, the grid snap guide, and the Desktop Peek return pill inside one transparent desktop-layer WebView2 canvas (`desktop-canvas`)**.
+   - A lightweight Win32 cursor hit-test worker (`GetCursorPos` + `set_ignore_cursor_events`) keeps empty spaces between widgets 100% click-through to the Windows desktop/wallpaper while instantly capturing mouse interaction, scrolling, and Windows Explorer drag-and-drop over any panel.
+   - The canvas strips `WS_MINIMIZEBOX` (blocks `Win+M`), sets `WS_EX_TOOLWINDOW` (hides from Alt+Tab and Taskbar), attaches its Win32 owner (`GWLP_HWNDPARENT`) to the Windows Desktop host (`Progman`/`WorkerW` parent of `SHELLDLL_DefView`), and pins itself at `HWND_BOTTOM` so it survives `Win+D`.
 
 2. **Per-Pixel Transparency & Artifact-Free Rounded Corners**
    - Instead of legacy Windows Acrylic (`SetWindowCompositionAttribute`) or `DwmExtendFrameIntoClientArea(-1)` — both of which cause opaque gray fallbacks or faint 90° corner triangles on desktop-owned Windows 11 windows — DesktopOrganizer uses Tauri's native DirectComposition `.transparent(true)` alpha sheet combined with `DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE` and `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_DONOTROUND`.
@@ -186,14 +187,14 @@ flowchart LR
 3. **Hiding Native Desktop Icons Without Losing the Wallpaper**
    - On Windows 11, hiding `SHELLDLL_DefView` hides both icons and the desktop wallpaper. DesktopOrganizer explicitly keeps `SHELLDLL_DefView` visible (`SW_SHOW`) and toggles **only** its child `SysListView32` (`FolderView`) window.
 
-4. **Glitch-Free 60 FPS Multi-Window Animations**
-   - All simultaneous panel slides (Desktop Peek and Grid Collision Squeezing) are computed on a wall-clock cubic easing curve and committed on the Win32 UI thread via **`BeginDeferWindowPos` / `DeferWindowPos` / `EndDeferWindowPos`** with `SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE` — eliminating Z-order flicker and WebView2 `WM_SIZE` reflow stalls.
+4. **Butter-Smooth 120 FPS GPU Animations**
+   - Panel dragging, 8-direction resizing, grid collision squeezing, profile switching, and Desktop Peek slide-out/in all run as GPU-accelerated CSS transitions inside the single canvas — completely eliminating multi-window Win32 flicker and `WM_SIZE` reflow stutter.
 
-5. **RAM & CPU Engineering**
-   - **Per-Window Code Splitting (`React.lazy`)**: Each WebView2 window only parses and holds the JS module for its own widget (the 44 kB Settings UI is never loaded into desktop panels).
+5. **RAM & CPU Engineering (~68% Lower RAM Footprint)**
+   - **Single Renderer + Lean WebView2 Flags**: Passes `--renderer-process-limit=1 --process-per-site`, disables unused Chromium background features (sync, extensions, autofill, background networking, shader disk cache), and caps disk/media caches & V8 heap — cutting total working set from **~1,211 MB (17 processes) → ~385 MB (7 processes, 1 renderer)**, with the Rust host itself sitting at **~4.4 MB**.
+   - **Win32 Working Set Trimming**: Calls `SetProcessWorkingSetSizeEx` after startup hydration, on Desktop Peek, and whenever the Settings window closes to immediately return unused pages to Windows.
+   - **Lazy Widget Chunking (`React.lazy`)**: Only widgets currently active on your desktop are parsed and kept in memory (the 45 kB Settings UI is never loaded into the desktop canvas).
    - **Zero Idle Load When Hidden**: Entering Desktop Peek or hiding panels emits `"panels-paused"`, which suspends widget polling timers (`usePanelActive` hook) and pauses all CSS animations (`animation-play-state: paused`).
-   - **On-Demand Auxiliary Windows**: Locking the layout automatically closes the full-screen `grid-overlay` WebView2 (~35–40 MB RAM freed); the Desktop Peek return pill is spawned only after slide-out completes and closed immediately upon return.
-   - **Smart Background Threads**: The grid-snap worker drops to slow sleep when locked/idle and never polls mouse hardware state unless a drag is active; the clipboard watcher sleeps when no Clipboard History widget is enabled; the extracted icon cache is bounded to 256 entries.
    - **Compact Release Build**: Compiled with `opt-level = "s"`, `lto = "thin"`, `codegen-units = 1`, `strip = true`, and `panic = "abort"`, yielding a **6.0 MB** standalone executable and a **2.1 MB** LZMA NSIS installer.
 
 6. **Local Persistence**
@@ -228,7 +229,7 @@ npm run tauri build -- --bundles nsis
 ```
 The compiled installer is generated at:
 ```text
-src-tauri/target/release/bundle/nsis/DesktopOrganizer_1.0.0_x64-setup.exe
+src-tauri/target/release/bundle/nsis/DesktopOrganizer_1.1.0_x64-setup.exe
 ```
 
 ---
@@ -239,13 +240,15 @@ src-tauri/target/release/bundle/nsis/DesktopOrganizer_1.0.0_x64-setup.exe
 DesktopOrganizer/
 ├── docs/screenshots/          # README showcase screenshots
 ├── src/                       # React 18 + TypeScript + Vite frontend
-│   ├── App.tsx                # Multi-window router with React.lazy code splitting
+│   ├── App.tsx                # Canvas & Settings window router with React.lazy
+│   ├── context/
+│   │   └── CanvasContext.tsx  # Shared drag & overlay hit-test context
 │   ├── theme.ts               # Theme presets, Custom Color Studio & WCAG contrast
 │   ├── types.ts               # Shared TypeScript interfaces
 │   ├── styles.css             # Responsive container-query glassmorphic styles
 │   ├── hooks/
 │   │   └── usePanelActive.ts  # Auto-pauses widget polling when desktop is hidden
-│   └── components/            # 14 widgets, SettingsView, GridOverlayView, PeekReturnView
+│   └── components/            # DesktopCanvas, 14 widgets, and SettingsView
 └── src-tauri/                 # Rust + Tauri v2 native backend
     ├── Cargo.toml             # Dependencies & optimized [profile.release]
     ├── tauri.conf.json        # Tauri v2 app & custom NSIS bundler config

@@ -1,6 +1,17 @@
 import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Cloud, CloudRain, CloudSnow, MapPin, Moon, Sun } from "lucide-react";
+import {
+  Cloud,
+  CloudFog,
+  CloudLightning,
+  CloudMoon,
+  CloudRain,
+  CloudSnow,
+  CloudSun,
+  MapPin,
+  Moon,
+  Sun,
+} from "lucide-react";
 import { PanelConfig, WeatherData } from "../types";
 import { usePanelActive } from "../hooks/usePanelActive";
 import { PanelShell } from "./PanelShell";
@@ -13,15 +24,24 @@ interface Props {
 
 function WeatherIcon({ code, isDay }: { code: number; isDay: boolean }) {
   if (code === 0 || code === 1) {
-    return isDay ? <Sun color="#fef08a" /> : <Moon color="#e2e8f0" />;
+    return isDay ? <Sun color="#fde047" /> : <Moon color="#e2e8f0" />;
   }
-  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82) || code >= 95) {
-    return <CloudRain color="#bae6fd" />;
+  if (code === 2) {
+    return isDay ? <CloudSun color="#fde68a" /> : <CloudMoon color="#cbd5e1" />;
+  }
+  if (code === 45 || code === 48) {
+    return <CloudFog color="#cbd5e1" />;
+  }
+  if (code >= 95) {
+    return <CloudLightning color="#fbbf24" />;
+  }
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
+    return <CloudRain color="#7dd3fc" />;
   }
   if (code >= 71 && code <= 77) {
     return <CloudSnow color="#f8fafc" />;
   }
-  return <Cloud color="#f1f5f9" />;
+  return <Cloud color="#e2e8f0" />;
 }
 
 export const ClockWeatherView: React.FC<Props> = ({
@@ -100,52 +120,51 @@ export const ClockWeatherView: React.FC<Props> = ({
         </div>
 
         <div className={`weather-card ${weather && !weather.isDay ? "night" : ""}`}>
-          <div className="weather-top">
-            <span className="weather-icon-wrap">
-              <WeatherIcon
-                code={weather?.weatherCode ?? 2}
-                isDay={weather?.isDay ?? true}
-              />
-            </span>
-            <span
+          <div className="weather-info">
+            <div className="weather-temp">
+              {weather ? `${Math.round(weather.temperatureC)}°C` : "--°"}
+            </div>
+            <div
               className="weather-desc"
               title={weather?.description ?? "Načítám..."}
             >
               {weather?.description ?? "Načítám..."}
-            </span>
+            </div>
+            <div className="weather-meta">
+              {editingCity ? (
+                <input
+                  className="city-input"
+                  value={cityDraft}
+                  autoFocus
+                  onChange={(e) => setCityDraft(e.target.value)}
+                  onBlur={commitCity}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") commitCity();
+                    if (e.key === "Escape") setEditingCity(false);
+                  }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="weather-city-btn"
+                  title="Kliknutím změníš město"
+                  onClick={() => {
+                    setCityDraft(panel.city || weather?.city || "Praha");
+                    setEditingCity(true);
+                  }}
+                >
+                  <MapPin />
+                  <span>{weather?.city || panel.city || "Praha"}</span>
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="weather-temp">
-            {weather ? `${Math.round(weather.temperatureC)}°C` : "--°"}
-          </div>
-
-          <div className="weather-meta">
-            {editingCity ? (
-              <input
-                className="city-input"
-                value={cityDraft}
-                autoFocus
-                onChange={(e) => setCityDraft(e.target.value)}
-                onBlur={commitCity}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") commitCity();
-                  if (e.key === "Escape") setEditingCity(false);
-                }}
-              />
-            ) : (
-              <button
-                type="button"
-                className="weather-city-btn"
-                title="Kliknutím změníš město"
-                onClick={() => {
-                  setCityDraft(panel.city || weather?.city || "Praha");
-                  setEditingCity(true);
-                }}
-              >
-                <MapPin size={11} />
-                <span>{weather?.city || panel.city || "Praha"}</span>
-              </button>
-            )}
+          <div className="weather-icon-wrap" aria-hidden="true">
+            <WeatherIcon
+              code={weather?.weatherCode ?? 2}
+              isDay={weather?.isDay ?? true}
+            />
           </div>
         </div>
       </div>

@@ -4,26 +4,28 @@ use std::ffi::c_void;
 use windows::{
     core::{w, PCWSTR},
     Win32::{
-        Foundation::{BOOL, HWND, LPARAM, RECT},
+        Foundation::{BOOL, HWND, LPARAM, POINT, RECT},
         Graphics::Dwm::{
             DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
             DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
             DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE,
         },
+        System::{
+            Memory::{SetProcessWorkingSetSizeEx, SETPROCESSWORKINGSETSIZEEX_FLAGS},
+            Threading::GetCurrentProcess,
+        },
         UI::{
-            Input::KeyboardAndMouse::GetAsyncKeyState,
             Shell::{
                 SHAppBarMessage, ShellExecuteW, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP,
                 ABM_GETSTATE, ABM_GETTASKBARPOS, ABS_AUTOHIDE, APPBARDATA,
             },
             WindowsAndMessaging::{
-                BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, EnumWindows, FindWindowExW,
-                FindWindowW, GetParent, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos,
-                ShowWindow, SystemParametersInfoW, GWL_EXSTYLE, GWL_STYLE, HWND_BOTTOM,
-                SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
-                SW_SHOW, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-                WINDOW_LONG_PTR_INDEX, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-                WS_EX_TRANSPARENT, WS_MINIMIZEBOX,
+                EnumWindows, FindWindowExW, FindWindowW, GetCursorPos, GetParent,
+                GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+                SystemParametersInfoW, GWL_EXSTYLE, GWL_STYLE, HWND_BOTTOM, SPI_GETWORKAREA,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
+                SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_LONG_PTR_INDEX,
+                WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_MINIMIZEBOX,
             },
         },
     },
@@ -188,76 +190,41 @@ pub fn configure_settings_window(raw_hwnd: *mut c_void) {
 #[cfg(not(windows))]
 pub fn configure_settings_window(_raw_hwnd: *mut c_void) {}
 
+/// Returns current cursor screen coordinates in physical pixels (for Single-Canvas hit-testing).
 #[cfg(windows)]
-pub fn send_to_desktop_bottom(raw_hwnd: *mut c_void) {
-    let hwnd = HWND(raw_hwnd);
+pub fn get_cursor_pos_px() -> Option<(i32, i32)> {
+    let mut pt = POINT::default();
     unsafe {
-        let _ = SetWindowPos(
-            hwnd,
-            HWND_BOTTOM,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-        );
-    }
-}
-
-#[cfg(not(windows))]
-pub fn send_to_desktop_bottom(_raw_hwnd: *mut c_void) {}
-
-/// Returns true while the physical left mouse button is held down (active window drag or resize).
-#[cfg(windows)]
-pub fn is_left_mouse_down() -> bool {
-    unsafe { (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0 }
-}
-
-#[cfg(not(windows))]
-pub fn is_left_mouse_down() -> bool {
-    false
-}
-
-/// Configures the click-through Grid Overlay window with WS_EX_NOACTIVATE + WS_EX_TRANSPARENT
-/// so showing or hiding it during a drag NEVER steals focus or interrupts Win32 dragging!
-#[cfg(windows)]
-pub fn configure_grid_overlay_window(raw_hwnd: *mut c_void) {
-    let hwnd = HWND(raw_hwnd);
-    unsafe {
-        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let new_ex = (ex
-            | WS_EX_TOOLWINDOW.0 as isize
-            | WS_EX_NOACTIVATE.0 as isize
-            | WS_EX_TRANSPARENT.0 as isize)
-            & !(WS_EX_APPWINDOW.0 as isize);
-        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
-
-        if let Some(desktop_owner) = find_desktop_owner_window() {
-            let _ = SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(-8), desktop_owner.0 as isize);
+        if GetCursorPos(&mut pt).is_ok() {
+            return Some((pt.x, pt.y));
         }
+    }
+    None
+}
 
-        let border_none: u32 = DWMWA_COLOR_NONE;
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_BORDER_COLOR,
-            &border_none as *const _ as *const c_void,
-            std::mem::size_of::<u32>() as u32,
-        );
+#[cfg(not(windows))]
+pub fn get_cursor_pos_px() -> Option<(i32, i32)> {
+    None
+}
 
-        let corner_pref: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_DONOTROUND;
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            &corner_pref as *const _ as *const c_void,
-            std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+/// Asks Windows to trim unused pages from the current process working set (reduces RSS cleanly).
+#[cfg(windows)]
+pub fn trim_process_memory() {
+    unsafe {
+        let handle = GetCurrentProcess();
+        let _ = SetProcessWorkingSetSizeEx(
+            handle,
+            usize::MAX,
+            usize::MAX,
+            SETPROCESSWORKINGSETSIZEEX_FLAGS(0),
         );
     }
 }
 
 #[cfg(not(windows))]
-pub fn configure_grid_overlay_window(_raw_hwnd: *mut c_void) {}
+pub fn trim_process_memory() {}
 
-/// Shows a window WITHOUT stealing focus or interrupting an active drag loop, pinned at bottom.
+/// Shows a window WITHOUT stealing focus, pinned at the desktop bottom layer.
 #[cfg(windows)]
 pub fn show_window_no_activate(raw_hwnd: *mut c_void) {
     let hwnd = HWND(raw_hwnd);
@@ -288,55 +255,6 @@ pub fn hide_window_no_activate(raw_hwnd: *mut c_void) {
 
 #[cfg(not(windows))]
 pub fn hide_window_no_activate(_raw_hwnd: *mut c_void) {}
-
-/// Moves multiple windows simultaneously in ONE atomic DWM compositor commit on the UI thread
-/// (`BeginDeferWindowPos` / `DeferWindowPos` / `EndDeferWindowPos`) without resizing (`SWP_NOSIZE`),
-/// without Z-order reshuffling (`SWP_NOZORDER`), and without stealing focus (`SWP_NOACTIVATE`).
-#[cfg(windows)]
-pub fn move_windows_batch_atomic(moves: &[(isize, i32, i32)]) {
-    if moves.is_empty() {
-        return;
-    }
-    let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
-    unsafe {
-        if let Ok(mut hdwp) = BeginDeferWindowPos(moves.len() as i32) {
-            let mut ok = true;
-            for &(raw_hwnd, x, y) in moves {
-                let hwnd = HWND(raw_hwnd as *mut c_void);
-                match DeferWindowPos(hdwp, hwnd, HWND::default(), x, y, 0, 0, flags) {
-                    Ok(next) => hdwp = next,
-                    Err(_) => {
-                        ok = false;
-                        break;
-                    }
-                }
-            }
-            if ok && EndDeferWindowPos(hdwp).is_ok() {
-                return;
-            }
-        }
-        // Safe fallback if batch handle couldn't commit
-        for &(raw_hwnd, x, y) in moves {
-            let hwnd = HWND(raw_hwnd as *mut c_void);
-            let _ = SetWindowPos(hwnd, HWND::default(), x, y, 0, 0, flags);
-        }
-    }
-}
-
-#[cfg(not(windows))]
-pub fn move_windows_batch_atomic(_moves: &[(isize, i32, i32)]) {}
-
-/// Atomically moves and resizes a window in a single GPU frame without stealing focus.
-#[cfg(windows)]
-pub fn set_window_bounds_atomic(raw_hwnd: *mut c_void, x: i32, y: i32, w: i32, h: i32) {
-    let hwnd = HWND(raw_hwnd);
-    unsafe {
-        let _ = SetWindowPos(hwnd, HWND_BOTTOM, x, y, w, h, SWP_NOACTIVATE);
-    }
-}
-
-#[cfg(not(windows))]
-pub fn set_window_bounds_atomic(_raw_hwnd: *mut c_void, _x: i32, _y: i32, _w: i32, _h: i32) {}
 
 /// Configures Windows autostart via HKCU\Software\Microsoft\Windows\CurrentVersion\Run.
 #[cfg(windows)]

@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   Box,
@@ -14,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { FileEntry, PanelConfig } from "../types";
+import { useCanvas } from "../context/CanvasContext";
 import { PanelShell } from "./PanelShell";
 
 interface Props {
@@ -27,6 +27,7 @@ export const IconContainerView: React.FC<Props> = ({
   onUpdatePanel,
   onDeletePanel,
 }) => {
+  const { setInteractiveOverlay } = useCanvas();
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
@@ -36,6 +37,12 @@ export const IconContainerView: React.FC<Props> = ({
     y: number;
     file: FileEntry;
   } | null>(null);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    setInteractiveOverlay(true);
+    return () => setInteractiveOverlay(false);
+  }, [Boolean(contextMenu), setInteractiveOverlay]);
 
   const loadFiles = async () => {
     try {
@@ -53,32 +60,31 @@ export const IconContainerView: React.FC<Props> = ({
   }, [panel.id, panel.items]);
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    getCurrentWebview()
-      .onDragDropEvent(async (event) => {
-        if (event.payload.type === "over" || event.payload.type === "enter") {
-          setIsDragOver(true);
-        } else if (event.payload.type === "leave") {
-          setIsDragOver(false);
-        } else if (event.payload.type === "drop") {
-          setIsDragOver(false);
-          const paths = event.payload.paths;
-          if (paths.length > 0) {
-            const updated = await invoke<FileEntry[]>("add_paths_to_panel", {
-              panelId: panel.id,
-              paths,
-            });
-            setFiles(updated);
-          }
+    const onDragOver = (e: Event) => {
+      const detail = (e as CustomEvent<{ panelId: string | null }>).detail;
+      setIsDragOver(detail?.panelId === panel.id);
+    };
+    const onFileDrop = async (e: Event) => {
+      const detail = (e as CustomEvent<{ panelId: string; paths: string[] }>).detail;
+      if (detail?.panelId !== panel.id) return;
+      setIsDragOver(false);
+      if (detail.paths.length > 0) {
+        try {
+          const updated = await invoke<FileEntry[]>("add_paths_to_panel", {
+            panelId: panel.id,
+            paths: detail.paths,
+          });
+          setFiles(updated);
+        } catch {
+          // ignore outside tauri
         }
-      })
-      .then((fn) => {
-        unlisten = fn;
-      })
-      .catch(() => {});
-
+      }
+    };
+    window.addEventListener("canvas-drag-over", onDragOver);
+    window.addEventListener("canvas-file-drop", onFileDrop);
     return () => {
-      if (unlisten) unlisten();
+      window.removeEventListener("canvas-drag-over", onDragOver);
+      window.removeEventListener("canvas-file-drop", onFileDrop);
     };
   }, [panel.id]);
 
