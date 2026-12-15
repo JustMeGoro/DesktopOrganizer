@@ -36,6 +36,9 @@ pub fn get_icon_data_url(path: &str) -> Option<String> {
     let extracted = extract_icon_png_data_url(path);
 
     if let Ok(mut guard) = cache().lock() {
+        if guard.len() >= 256 {
+            guard.clear();
+        }
         guard.insert(path.to_string(), extracted.clone());
     }
 

@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { File, Folder, RefreshCw } from "lucide-react";
 import { FileEntry, PanelConfig } from "../types";
+import { usePanelActive } from "../hooks/usePanelActive";
 import { PanelShell } from "./PanelShell";
 
 interface Props {
@@ -17,14 +18,13 @@ export const RecentItemsView: React.FC<Props> = ({
   onDeletePanel,
 }) => {
   const [items, setItems] = useState<FileEntry[]>([]);
+  const isActive = usePanelActive();
 
   const load = () => {
     invoke<FileEntry[]>("get_recent_items").then(setItems).catch(() => {});
   };
 
   useEffect(() => {
-    load();
-    const timer = setInterval(load, 30000);
     let unlisten: (() => void) | undefined;
     listen("recent-updated", load)
       .then((fn) => {
@@ -33,10 +33,16 @@ export const RecentItemsView: React.FC<Props> = ({
       .catch(() => {});
 
     return () => {
-      clearInterval(timer);
       if (unlisten) unlisten();
     };
   }, []);
+
+  useEffect(() => {
+    if (!isActive) return;
+    load();
+    const timer = setInterval(load, 45000);
+    return () => clearInterval(timer);
+  }, [isActive]);
 
   return (
     <PanelShell

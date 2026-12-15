@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Cloud, CloudRain, CloudSnow, MapPin, Moon, Sun } from "lucide-react";
 import { PanelConfig, WeatherData } from "../types";
+import { usePanelActive } from "../hooks/usePanelActive";
 import { PanelShell } from "./PanelShell";
 
 interface Props {
@@ -12,15 +13,15 @@ interface Props {
 
 function WeatherIcon({ code, isDay }: { code: number; isDay: boolean }) {
   if (code === 0 || code === 1) {
-    return isDay ? <Sun size={20} color="#fef08a" /> : <Moon size={20} color="#e2e8f0" />;
+    return isDay ? <Sun color="#fef08a" /> : <Moon color="#e2e8f0" />;
   }
   if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82) || code >= 95) {
-    return <CloudRain size={20} color="#e0f2fe" />;
+    return <CloudRain color="#bae6fd" />;
   }
   if (code >= 71 && code <= 77) {
-    return <CloudSnow size={20} color="#f8fafc" />;
+    return <CloudSnow color="#f8fafc" />;
   }
-  return <Cloud size={20} color="#f1f5f9" />;
+  return <Cloud color="#f1f5f9" />;
 }
 
 export const ClockWeatherView: React.FC<Props> = ({
@@ -32,11 +33,22 @@ export const ClockWeatherView: React.FC<Props> = ({
   const [weather, setWeather] = useState<WeatherData | null>(null);
   const [editingCity, setEditingCity] = useState(false);
   const [cityDraft, setCityDraft] = useState(panel.city || "Praha");
+  const isActive = usePanelActive();
 
   useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 15000);
+    if (!isActive) return;
+    const syncClock = () => {
+      const next = new Date();
+      setNow((prev) =>
+        prev.getMinutes() === next.getMinutes() && prev.getHours() === next.getHours()
+          ? prev
+          : next
+      );
+    };
+    syncClock();
+    const id = setInterval(syncClock, 15000);
     return () => clearInterval(id);
-  }, []);
+  }, [isActive]);
 
   const loadWeather = async (city: string) => {
     try {
@@ -80,17 +92,25 @@ export const ClockWeatherView: React.FC<Props> = ({
     >
       <div className="clock-weather-grid">
         <div className="clock-card">
-          <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
-            {now.getFullYear()}
-          </div>
+          <div className="clock-year">{now.getFullYear()}</div>
           <div className="clock-time">{timeText}</div>
-          <div className="clock-date">{dateText}</div>
+          <div className="clock-date" title={dateText}>
+            {dateText}
+          </div>
         </div>
 
         <div className={`weather-card ${weather && !weather.isDay ? "night" : ""}`}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <WeatherIcon code={weather?.weatherCode ?? 2} isDay={weather?.isDay ?? true} />
-            <span style={{ fontSize: 11, opacity: 0.9 }}>
+          <div className="weather-top">
+            <span className="weather-icon-wrap">
+              <WeatherIcon
+                code={weather?.weatherCode ?? 2}
+                isDay={weather?.isDay ?? true}
+              />
+            </span>
+            <span
+              className="weather-desc"
+              title={weather?.description ?? "Načítám..."}
+            >
               {weather?.description ?? "Načítám..."}
             </span>
           </div>
@@ -113,13 +133,9 @@ export const ClockWeatherView: React.FC<Props> = ({
                 }}
               />
             ) : (
-              <span
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 4,
-                  cursor: "pointer",
-                }}
+              <button
+                type="button"
+                className="weather-city-btn"
                 title="Kliknutím změníš město"
                 onClick={() => {
                   setCityDraft(panel.city || weather?.city || "Praha");
@@ -127,8 +143,8 @@ export const ClockWeatherView: React.FC<Props> = ({
                 }}
               >
                 <MapPin size={11} />
-                {weather?.city || panel.city || "Praha"}
-              </span>
+                <span>{weather?.city || panel.city || "Praha"}</span>
+              </button>
             )}
           </div>
         </div>

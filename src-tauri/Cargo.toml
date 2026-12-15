@@ -1,6 +1,6 @@
 [package]
 name = "desktop-organizer"
-version = "0.1.0"
+version = "1.0.0"
 description = "Smart glassmorphic desktop container organizer for Windows"
 authors = ["Adrian"]
 edition = "2021"
@@ -45,3 +45,10 @@ windows = { version = "0.58", features = [
   "Win32_System_Threading",
   "Media_Control",
 ] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

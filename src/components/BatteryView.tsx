@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Battery, BatteryCharging, Plug } from "lucide-react";
 import { BatteryStat, PanelConfig } from "../types";
+import { usePanelActive } from "../hooks/usePanelActive";
 import { PanelShell } from "./PanelShell";
 
 interface Props {
@@ -16,15 +17,17 @@ export const BatteryView: React.FC<Props> = ({
   onDeletePanel,
 }) => {
   const [battery, setBattery] = useState<BatteryStat | null>(null);
+  const isActive = usePanelActive();
 
   useEffect(() => {
+    if (!isActive) return;
     const load = () => {
       invoke<BatteryStat>("get_battery_stat").then(setBattery).catch(() => {});
     };
     load();
     const id = setInterval(load, 30000);
     return () => clearInterval(id);
-  }, []);
+  }, [isActive]);
 
   const pct = battery?.percent ?? 100;
   const color =

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -8,22 +8,60 @@ import {
   PanelConfig,
 } from "./types";
 import { applyAppearanceToDocument } from "./theme";
-import { IconContainerView } from "./components/IconContainerView";
-import { FolderPortalView } from "./components/FolderPortalView";
-import { ClockWeatherView } from "./components/ClockWeatherView";
-import { CalendarTasksView } from "./components/CalendarTasksView";
-import { SystemMonitorView } from "./components/SystemMonitorView";
-import { BatteryView } from "./components/BatteryView";
-import { RecentItemsView } from "./components/RecentItemsView";
-import { MediaControlView } from "./components/MediaControlView";
-import { QuickDockView } from "./components/QuickDockView";
-import { StickyNotesView } from "./components/StickyNotesView";
-import { ClipboardHistoryView } from "./components/ClipboardHistoryView";
-import { PomodoroTimerView } from "./components/PomodoroTimerView";
-import { SchoolScheduleView } from "./components/SchoolScheduleView";
-import { FavoritesDockView } from "./components/FavoritesDockView";
-import { SettingsView } from "./components/SettingsView";
-import { GridOverlayView } from "./components/GridOverlayView";
+
+// Lazy-load each widget/window view so every WebView2 window only parses and keeps in JS heap
+// the exact module it renders (significant per-window RAM & startup savings in production).
+const IconContainerView = lazy(() =>
+  import("./components/IconContainerView").then((m) => ({ default: m.IconContainerView }))
+);
+const FolderPortalView = lazy(() =>
+  import("./components/FolderPortalView").then((m) => ({ default: m.FolderPortalView }))
+);
+const ClockWeatherView = lazy(() =>
+  import("./components/ClockWeatherView").then((m) => ({ default: m.ClockWeatherView }))
+);
+const CalendarTasksView = lazy(() =>
+  import("./components/CalendarTasksView").then((m) => ({ default: m.CalendarTasksView }))
+);
+const SystemMonitorView = lazy(() =>
+  import("./components/SystemMonitorView").then((m) => ({ default: m.SystemMonitorView }))
+);
+const BatteryView = lazy(() =>
+  import("./components/BatteryView").then((m) => ({ default: m.BatteryView }))
+);
+const RecentItemsView = lazy(() =>
+  import("./components/RecentItemsView").then((m) => ({ default: m.RecentItemsView }))
+);
+const MediaControlView = lazy(() =>
+  import("./components/MediaControlView").then((m) => ({ default: m.MediaControlView }))
+);
+const QuickDockView = lazy(() =>
+  import("./components/QuickDockView").then((m) => ({ default: m.QuickDockView }))
+);
+const StickyNotesView = lazy(() =>
+  import("./components/StickyNotesView").then((m) => ({ default: m.StickyNotesView }))
+);
+const ClipboardHistoryView = lazy(() =>
+  import("./components/ClipboardHistoryView").then((m) => ({ default: m.ClipboardHistoryView }))
+);
+const PomodoroTimerView = lazy(() =>
+  import("./components/PomodoroTimerView").then((m) => ({ default: m.PomodoroTimerView }))
+);
+const SchoolScheduleView = lazy(() =>
+  import("./components/SchoolScheduleView").then((m) => ({ default: m.SchoolScheduleView }))
+);
+const FavoritesDockView = lazy(() =>
+  import("./components/FavoritesDockView").then((m) => ({ default: m.FavoritesDockView }))
+);
+const SettingsView = lazy(() =>
+  import("./components/SettingsView").then((m) => ({ default: m.SettingsView }))
+);
+const GridOverlayView = lazy(() =>
+  import("./components/GridOverlayView").then((m) => ({ default: m.GridOverlayView }))
+);
+const PeekReturnView = lazy(() =>
+  import("./components/PeekReturnView").then((m) => ({ default: m.PeekReturnView }))
+);
 
 export const App: React.FC = () => {
   const params = new URLSearchParams(window.location.search);
@@ -33,7 +71,7 @@ export const App: React.FC = () => {
   const [panel, setPanel] = useState<PanelConfig | null>(null);
 
   useEffect(() => {
-    if (view === "settings" || view === "grid-overlay") return;
+    if (view === "settings" || view === "grid-overlay" || view === "peek-return") return;
 
     const applyAndBroadcast = (raw: Partial<AppearanceSettings>) => {
       const merged = { ...DEFAULT_APPEARANCE, ...raw };
@@ -85,16 +123,29 @@ export const App: React.FC = () => {
       })
       .catch(() => {});
 
+    let unlistenPaused: (() => void) | undefined;
+    listen<boolean>("panels-paused", (event) => {
+      document.documentElement.classList.toggle(
+        "panels-paused",
+        Boolean(event.payload)
+      );
+    })
+      .then((fn) => {
+        unlistenPaused = fn;
+      })
+      .catch(() => {});
+
     return () => {
       delete winAny.__applyDesktopSettings;
       window.removeEventListener("storage", handleStorage);
       if (unlistenSettings) unlistenSettings();
       if (unlistenPreview) unlistenPreview();
+      if (unlistenPaused) unlistenPaused();
     };
   }, [view]);
 
   const loadPanel = async () => {
-    if (view === "settings" || view === "grid-overlay") return;
+    if (view === "settings" || view === "grid-overlay" || view === "peek-return") return;
     try {
       const cfg = await invoke<PanelConfig | null>("get_panel_config", {
         panelId,
@@ -121,7 +172,7 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
-    if (view === "settings" || view === "grid-overlay") return;
+    if (view === "settings" || view === "grid-overlay" || view === "peek-return") return;
     loadPanel();
 
     let unlisten: (() => void) | undefined;
@@ -141,11 +192,27 @@ export const App: React.FC = () => {
   }, [panelId, view]);
 
   if (view === "settings") {
-    return <SettingsView />;
+    return (
+      <Suspense fallback={null}>
+        <SettingsView />
+      </Suspense>
+    );
   }
 
   if (view === "grid-overlay") {
-    return <GridOverlayView />;
+    return (
+      <Suspense fallback={null}>
+        <GridOverlayView />
+      </Suspense>
+    );
+  }
+
+  if (view === "peek-return") {
+    return (
+      <Suspense fallback={null}>
+        <PeekReturnView />
+      </Suspense>
+    );
   }
 
   const handleUpdatePanel = async (next: PanelConfig) => {
@@ -175,37 +242,41 @@ export const App: React.FC = () => {
     onDeletePanel: handleDeletePanel,
   };
 
-  switch (panel.kind) {
-    case "folder-portal":
-      return <FolderPortalView {...common} />;
-    case "clock-weather":
-      return <ClockWeatherView {...common} />;
-    case "calendar-tasks":
-      return <CalendarTasksView {...common} />;
-    case "system-monitor":
-      return <SystemMonitorView {...common} />;
-    case "battery":
-      return <BatteryView {...common} />;
-    case "recent-items":
-      return <RecentItemsView {...common} />;
-    case "media-control":
-      return <MediaControlView {...common} />;
-    case "quick-dock":
-      return <QuickDockView {...common} />;
-    case "sticky-notes":
-      return <StickyNotesView {...common} />;
-    case "clipboard-history":
-      return <ClipboardHistoryView {...common} />;
-    case "pomodoro-timer":
-      return <PomodoroTimerView {...common} />;
-    case "school-schedule":
-      return <SchoolScheduleView {...common} />;
-    case "favorites-dock":
-      return <FavoritesDockView {...common} />;
-    case "icon-container":
-    default:
-      return <IconContainerView {...common} />;
-  }
+  const renderPanel = () => {
+    switch (panel.kind) {
+      case "folder-portal":
+        return <FolderPortalView {...common} />;
+      case "clock-weather":
+        return <ClockWeatherView {...common} />;
+      case "calendar-tasks":
+        return <CalendarTasksView {...common} />;
+      case "system-monitor":
+        return <SystemMonitorView {...common} />;
+      case "battery":
+        return <BatteryView {...common} />;
+      case "recent-items":
+        return <RecentItemsView {...common} />;
+      case "media-control":
+        return <MediaControlView {...common} />;
+      case "quick-dock":
+        return <QuickDockView {...common} />;
+      case "sticky-notes":
+        return <StickyNotesView {...common} />;
+      case "clipboard-history":
+        return <ClipboardHistoryView {...common} />;
+      case "pomodoro-timer":
+        return <PomodoroTimerView {...common} />;
+      case "school-schedule":
+        return <SchoolScheduleView {...common} />;
+      case "favorites-dock":
+        return <FavoritesDockView {...common} />;
+      case "icon-container":
+      default:
+        return <IconContainerView {...common} />;
+    }
+  };
+
+  return <Suspense fallback={null}>{renderPanel()}</Suspense>;
 };
 
 export default App;

@@ -42,6 +42,8 @@ struct AppState {
     watchers: Mutex<Vec<RecommendedWatcher>>,
     pending_snaps: Mutex<HashMap<String, Instant>>,
     dirty: AtomicBool,
+    peek_mode: AtomicBool,
+    peek_animating: AtomicBool,
 }
 
 impl AppState {
@@ -275,6 +277,11 @@ fn spawn_panel_window(app: &AppHandle, panel: &PanelConfig) -> Result<(), String
     win.on_window_event(move |event| match event {
         WindowEvent::Moved(pos) => {
             if let Some(state) = app_handle.try_state::<AppState>() {
+                if state.peek_mode.load(Ordering::Relaxed)
+                    || state.peek_animating.load(Ordering::Relaxed)
+                {
+                    return;
+                }
                 let mut is_locked = false;
                 if let Ok(mut layout) = state.layout.try_lock() {
                     is_locked = layout.settings.lock_layout;
@@ -299,6 +306,11 @@ fn spawn_panel_window(app: &AppHandle, panel: &PanelConfig) -> Result<(), String
                 return;
             }
             if let Some(state) = app_handle.try_state::<AppState>() {
+                if state.peek_mode.load(Ordering::Relaxed)
+                    || state.peek_animating.load(Ordering::Relaxed)
+                {
+                    return;
+                }
                 let mut is_locked = false;
                 if let Ok(mut layout) = state.layout.try_lock() {
                     is_locked = layout.settings.lock_layout;
@@ -385,25 +397,37 @@ fn start_grid_snap_worker(app: AppHandle) {
     std::thread::spawn(move || {
         let mut overlay_temp_visible = false;
         let mut last_preview: Option<(usize, usize, usize, usize)> = None;
+        let mut idle_slow = false;
 
         loop {
-            let sleep_ms = if overlay_temp_visible { 40 } else { 90 };
+            let sleep_ms = if overlay_temp_visible {
+                40
+            } else if idle_slow {
+                450
+            } else {
+                120
+            };
             std::thread::sleep(Duration::from_millis(sleep_ms));
 
             let Some(state) = app.try_state::<AppState>() else {
                 continue;
             };
 
-            let mouse_down = win32_desktop::is_left_mouse_down();
+            if state.peek_mode.load(Ordering::Relaxed)
+                || state.peek_animating.load(Ordering::Relaxed)
+            {
+                idle_slow = true;
+                continue;
+            }
 
-            // Check if any panel has been moved/resized by the user
+            // Check if any panel has been moved/resized by the user BEFORE polling mouse state
             let (active_id, ready_ids): (Option<String>, Vec<String>) = {
                 let Ok(mut snaps) = state.pending_snaps.try_lock() else {
                     continue;
                 };
                 if snaps.is_empty() {
                     (None, Vec::new())
-                } else if mouse_down {
+                } else if win32_desktop::is_left_mouse_down() {
                     // User is STILL holding the mouse button -> NEVER snap yet! Just show live preview.
                     let active = snaps
                         .iter()
@@ -419,8 +443,14 @@ fn start_grid_snap_worker(app: AppHandle) {
             };
 
             if active_id.is_none() && ready_ids.is_empty() && !overlay_temp_visible {
+                idle_slow = state
+                    .layout
+                    .try_lock()
+                    .map(|l| l.settings.lock_layout || !l.settings.grid_snap_enabled)
+                    .unwrap_or(false);
                 continue;
             }
+            idle_slow = false;
 
             let settings = {
                 let Ok(layout) = state.layout.lock() else {
@@ -544,10 +574,11 @@ fn start_grid_snap_worker(app: AppHandle) {
     });
 }
 
-/// Ensures the click-through, non-activating grid overlay window is pre-created when grid snap
-/// or grid overlay is enabled, and closed to free ~35MB RAM when neither is enabled!
+/// Ensures the click-through, non-activating grid overlay window is pre-created only when
+/// dragging on a grid is actually possible (or grid overlay is pinned on), and closed to free
+/// ~35-40 MB WebView2 RAM whenever the desktop layout is locked or grid snap is disabled!
 fn sync_grid_overlay_window(app: &AppHandle, settings: &AppearanceSettings) {
-    if !settings.grid_snap_enabled && !settings.show_grid_overlay {
+    if (!settings.grid_snap_enabled || settings.lock_layout) && !settings.show_grid_overlay {
         if let Some(win) = app.get_webview_window("grid-overlay") {
             let _ = win.close();
         }
@@ -604,6 +635,23 @@ fn start_clipboard_watcher(app: AppHandle) {
     std::thread::spawn(move || {
         let mut last_seq = clipboard::sequence_number();
         loop {
+            let has_clipboard_widget = app
+                .try_state::<AppState>()
+                .and_then(|st| {
+                    st.layout.try_lock().ok().map(|l| {
+                        l.panels
+                            .iter()
+                            .any(|p| p.kind == PanelKind::ClipboardHistory)
+                    })
+                })
+                .unwrap_or(false);
+
+            if !has_clipboard_widget {
+                last_seq = clipboard::sequence_number();
+                std::thread::sleep(Duration::from_millis(4000));
+                continue;
+            }
+
             std::thread::sleep(Duration::from_millis(1500));
             let seq = clipboard::sequence_number();
             if seq == last_seq {
@@ -1633,6 +1681,338 @@ async fn discover_installed_apps_cmd() -> Result<Vec<FileEntry>, String> {
         .map_err(|e| e.to_string())
 }
 
+fn compute_offscreen_edge_pos(
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    wx: f64,
+    wy: f64,
+    ww: f64,
+    wh: f64,
+) -> (f64, f64) {
+    let dist_left = (x - wx).max(0.0);
+    let dist_right = ((wx + ww) - (x + w)).max(0.0);
+    let dist_top = (y - wy).max(0.0);
+    let dist_bottom = ((wy + wh) - (y + h)).max(0.0);
+    let min_dist = dist_left.min(dist_right).min(dist_top).min(dist_bottom);
+
+    if (dist_left - min_dist).abs() < 0.5 {
+        (wx - w - 36.0, y)
+    } else if (dist_right - min_dist).abs() < 0.5 {
+        (wx + ww + 36.0, y)
+    } else if (dist_top - min_dist).abs() < 0.5 {
+        (x, wy - h - 36.0)
+    } else {
+        (x, wy + wh + 36.0)
+    }
+}
+
+fn spawn_peek_return_window(app: &AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("peek-return") {
+        #[cfg(windows)]
+        if let Ok(hwnd) = win.hwnd() {
+            win32_desktop::show_window_no_activate(hwnd.0);
+        }
+        #[cfg(not(windows))]
+        let _ = win.show();
+        return Ok(());
+    }
+
+    let (taskbar_padding, theme) = app
+        .try_state::<AppState>()
+        .and_then(|s| {
+            s.layout
+                .lock()
+                .ok()
+                .map(|l| (l.settings.taskbar_padding, l.settings.theme.clone()))
+        })
+        .unwrap_or_else(|| (56, "dark".to_string()));
+
+    let (wx, wy, ww, _wh) = get_logical_work_area(app, taskbar_padding);
+    let pill_w = 176.0;
+    let pill_h = 42.0;
+    let px = (wx + ww - pill_w - 14.0).max(wx + 12.0);
+    let py = wy + 12.0;
+
+    let win = WebviewWindowBuilder::new(
+        app,
+        "peek-return",
+        WebviewUrl::App("index.html?view=peek-return".into()),
+    )
+    .title("Zpět na panely")
+    .inner_size(pill_w, pill_h)
+    .position(px, py)
+    .decorations(false)
+    .transparent(true)
+    .resizable(false)
+    .minimizable(false)
+    .maximizable(false)
+    .shadow(false)
+    .skip_taskbar(true)
+    .always_on_bottom(true)
+    .visible(true)
+    .build()
+    .map_err(|e| format!("Chyba vytvoření tlačítka návratu: {}", e))?;
+
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        win32_desktop::configure_desktop_panel_window(hwnd.0);
+        win32_desktop::apply_panel_backdrop(hwnd.0, &theme, 0.5, false, 20);
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+async fn enter_desktop_peek_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if state.peek_mode.load(Ordering::Acquire)
+        || state.peek_animating.swap(true, Ordering::AcqRel)
+    {
+        return Ok(());
+    }
+
+    let (panels_snapshot, taskbar_padding) = {
+        let mut layout = state.layout.lock().map_err(|_| "Lock error".to_string())?;
+        capture_live_panel_bounds(&app, &mut layout.panels);
+        layout.hide_native_icons = false;
+        state.mark_dirty();
+        (layout.panels.clone(), layout.settings.taskbar_padding)
+    };
+
+    state.peek_mode.store(true, Ordering::Release);
+
+    // Reveal ONLY the desktop icons (SysListView32) immediately — wallpaper stays 100% untouched!
+    win32_desktop::set_native_desktop_icons_visible(true);
+
+    let (wx, wy, ww, wh) = get_logical_work_area(&app, taskbar_padding);
+
+    let app_handle = app.clone();
+    std::thread::spawn(move || {
+        struct SlideItem {
+            id: String,
+            hwnd_raw: isize,
+            sx: f64,
+            sy: f64,
+            tx: f64,
+            ty: f64,
+        }
+
+        let mut items = Vec::with_capacity(panels_snapshot.len());
+        for p in &panels_snapshot {
+            if let Some(win) = app_handle.get_webview_window(&p.id) {
+                let scale = win.scale_factor().unwrap_or(1.0);
+                let h_log = if p.collapsed { 42.0 } else { p.height };
+                let (off_x, off_y) =
+                    compute_offscreen_edge_pos(p.x, p.y, p.width, h_log, wx, wy, ww, wh);
+                #[cfg(windows)]
+                let hwnd_raw = win.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+                #[cfg(not(windows))]
+                let hwnd_raw = 0isize;
+                items.push(SlideItem {
+                    id: p.id.clone(),
+                    hwnd_raw,
+                    sx: p.x * scale,
+                    sy: p.y * scale,
+                    tx: off_x * scale,
+                    ty: off_y * scale,
+                });
+            }
+        }
+
+        // Smooth wall-clock 60fps atomic DeferWindowPos slide-out (zero WM_SIZE, zero Z-order flicker!)
+        let duration_ms = 240.0_f64;
+        let started = Instant::now();
+        loop {
+            let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+            let t = (elapsed_ms / duration_ms).clamp(0.0, 1.0);
+            let ease = t * t * t; // ease-in cubic
+
+            let batch: Vec<(isize, i32, i32)> = items
+                .iter()
+                .filter(|it| it.hwnd_raw != 0)
+                .map(|it| {
+                    let cx = (it.sx + (it.tx - it.sx) * ease).round() as i32;
+                    let cy = (it.sy + (it.ty - it.sy) * ease).round() as i32;
+                    (it.hwnd_raw, cx, cy)
+                })
+                .collect();
+
+            if !batch.is_empty() {
+                let _ = app_handle.run_on_main_thread(move || {
+                    win32_desktop::move_windows_batch_atomic(&batch);
+                });
+            }
+
+            if t >= 1.0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+
+        // Brief settle frame, then hide all off-screen panels in one UI-thread batch
+        std::thread::sleep(Duration::from_millis(16));
+        let hide_ids: Vec<String> = items.iter().map(|it| it.id.clone()).collect();
+        let app_for_hide = app_handle.clone();
+        let _ = app_handle.run_on_main_thread(move || {
+            for id in hide_ids {
+                if let Some(win) = app_for_hide.get_webview_window(&id) {
+                    #[cfg(windows)]
+                    if let Ok(hwnd) = win.hwnd() {
+                        win32_desktop::hide_window_no_activate(hwnd.0);
+                    }
+                    #[cfg(not(windows))]
+                    let _ = win.hide();
+                }
+            }
+            let _ = app_for_hide.emit("panels-paused", true);
+        });
+
+        // Spawn the top-right return pill AFTER the animation finishes so WebView2 init never causes stutter!
+        let app_for_pill = app_handle.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = spawn_peek_return_window(&app_for_pill);
+            if let Some(st) = app_for_pill.try_state::<AppState>() {
+                st.peek_animating.store(false, Ordering::Release);
+            }
+        });
+    });
+
+    Ok(())
+}
+
+fn exit_desktop_peek_inner(app: &AppHandle) -> Result<(), String> {
+    let Some(state) = app.try_state::<AppState>() else {
+        return Ok(());
+    };
+    if !state.peek_mode.load(Ordering::Acquire)
+        || state.peek_animating.swap(true, Ordering::AcqRel)
+    {
+        return Ok(());
+    }
+
+    // Close the corner return pill (frees its WebView2 RAM when back on panels)
+    if let Some(pill) = app.get_webview_window("peek-return") {
+        let _ = pill.close();
+    }
+
+    let (panels_snapshot, taskbar_padding) = {
+        let mut layout = state.layout.lock().map_err(|_| "Lock error".to_string())?;
+        layout.hide_native_icons = true;
+        layout.panels_visible = true;
+        state.mark_dirty();
+        (layout.panels.clone(), layout.settings.taskbar_padding)
+    };
+
+    // Hide ONLY the desktop icons (SysListView32) — wallpaper stays 100% untouched!
+    win32_desktop::set_native_desktop_icons_visible(false);
+
+    let (wx, wy, ww, wh) = get_logical_work_area(app, taskbar_padding);
+
+    let app_handle = app.clone();
+    std::thread::spawn(move || {
+        struct SlideItem {
+            id: String,
+            hwnd_raw: isize,
+            sx: f64,
+            sy: f64,
+            tx: f64,
+            ty: f64,
+        }
+
+        let mut items = Vec::with_capacity(panels_snapshot.len());
+        for p in &panels_snapshot {
+            if let Some(win) = app_handle.get_webview_window(&p.id) {
+                let scale = win.scale_factor().unwrap_or(1.0);
+                let h_log = if p.collapsed { 42.0 } else { p.height };
+                let (off_x, off_y) =
+                    compute_offscreen_edge_pos(p.x, p.y, p.width, h_log, wx, wy, ww, wh);
+                #[cfg(windows)]
+                let hwnd_raw = win.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+                #[cfg(not(windows))]
+                let hwnd_raw = 0isize;
+                items.push(SlideItem {
+                    id: p.id.clone(),
+                    hwnd_raw,
+                    sx: off_x * scale,
+                    sy: off_y * scale,
+                    tx: p.x * scale,
+                    ty: p.y * scale,
+                });
+            }
+        }
+
+        // Place all panels off-screen and reveal them in ONE UI-thread batch before sliding in
+        let init_batch: Vec<(isize, i32, i32)> = items
+            .iter()
+            .filter(|it| it.hwnd_raw != 0)
+            .map(|it| (it.hwnd_raw, it.sx.round() as i32, it.sy.round() as i32))
+            .collect();
+        let show_ids: Vec<String> = items.iter().map(|it| it.id.clone()).collect();
+        let app_for_show = app_handle.clone();
+        let _ = app_handle.run_on_main_thread(move || {
+            win32_desktop::move_windows_batch_atomic(&init_batch);
+            for id in show_ids {
+                if let Some(win) = app_for_show.get_webview_window(&id) {
+                    #[cfg(windows)]
+                    if let Ok(hwnd) = win.hwnd() {
+                        win32_desktop::show_window_no_activate(hwnd.0);
+                    }
+                    #[cfg(not(windows))]
+                    let _ = win.show();
+                }
+            }
+            let _ = app_for_show.emit("panels-paused", false);
+        });
+        std::thread::sleep(Duration::from_millis(16));
+
+        // Smooth wall-clock 60fps atomic DeferWindowPos slide-in (ease-out cubic)
+        let duration_ms = 260.0_f64;
+        let started = Instant::now();
+        loop {
+            let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+            let t = (elapsed_ms / duration_ms).clamp(0.0, 1.0);
+            let ease = 1.0 - (1.0 - t).powi(3); // ease-out cubic
+
+            let batch: Vec<(isize, i32, i32)> = items
+                .iter()
+                .filter(|it| it.hwnd_raw != 0)
+                .map(|it| {
+                    let cx = (it.sx + (it.tx - it.sx) * ease).round() as i32;
+                    let cy = (it.sy + (it.ty - it.sy) * ease).round() as i32;
+                    (it.hwnd_raw, cx, cy)
+                })
+                .collect();
+
+            if !batch.is_empty() {
+                let _ = app_handle.run_on_main_thread(move || {
+                    win32_desktop::move_windows_batch_atomic(&batch);
+                });
+            }
+
+            if t >= 1.0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+
+        if let Some(st) = app_handle.try_state::<AppState>() {
+            st.peek_mode.store(false, Ordering::Release);
+            st.peek_animating.store(false, Ordering::Release);
+        }
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
+async fn exit_desktop_peek_cmd(app: AppHandle) -> Result<(), String> {
+    exit_desktop_peek_inner(&app)
+}
+
 #[tauri::command]
 async fn open_settings_cmd(app: AppHandle) -> Result<(), String> {
     open_settings_window(&app)
@@ -1996,7 +2376,8 @@ fn create_new_panel(app: &AppHandle, kind: PanelKind) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let initial_layout = store::load_or_create_layout();
+    let mut initial_layout = store::load_or_create_layout();
+    initial_layout.settings.start_with_windows = win32_desktop::is_start_with_windows_enabled();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -2005,6 +2386,8 @@ pub fn run() {
             watchers: Mutex::new(Vec::new()),
             pending_snaps: Mutex::new(HashMap::new()),
             dirty: AtomicBool::new(false),
+            peek_mode: AtomicBool::new(false),
+            peek_animating: AtomicBool::new(false),
         })
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -2038,7 +2421,12 @@ pub fn run() {
                     }
                     "toggle_panels" => {
                         if let Some(state) = app.try_state::<AppState>() {
-                            if let Ok(mut layout) = state.layout.lock() {
+                            if state.peek_mode.load(Ordering::Acquire) {
+                                let app_clone = app.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    let _ = exit_desktop_peek_inner(&app_clone);
+                                });
+                            } else if let Ok(mut layout) = state.layout.lock() {
                                 layout.panels_visible = !layout.panels_visible;
                                 let visible = layout.panels_visible;
                                 for p in &layout.panels {
@@ -2050,6 +2438,7 @@ pub fn run() {
                                         }
                                     }
                                 }
+                                let _ = app.emit("panels-paused", !visible);
                                 state.mark_dirty();
                             }
                         }
@@ -2135,6 +2524,8 @@ pub fn run() {
             preview_appearance_cmd,
             update_app_settings,
             open_settings_cmd,
+            enter_desktop_peek_cmd,
+            exit_desktop_peek_cmd,
             auto_arrange_windows,
             snap_all_to_grid_cmd,
             get_favorites_dock_resolved,

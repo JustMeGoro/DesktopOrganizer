@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { BatteryCharging, Cpu, HardDrive, MemoryStick } from "lucide-react";
 import { AppSettingsPayload, PanelConfig, SystemStats } from "../types";
+import { usePanelActive } from "../hooks/usePanelActive";
 import { PanelShell } from "./PanelShell";
 
 interface Props {
@@ -24,6 +25,7 @@ export const SystemMonitorView: React.FC<Props> = ({
 }) => {
   const [stats, setStats] = useState<SystemStats | null>(null);
   const [showBattery, setShowBattery] = useState(true);
+  const isActive = usePanelActive();
 
   useEffect(() => {
     invoke<AppSettingsPayload>("get_app_settings")
@@ -41,17 +43,29 @@ export const SystemMonitorView: React.FC<Props> = ({
       })
       .catch(() => {});
 
+    const handleApplied = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail && typeof detail.showBatteryInMonitor === "boolean") {
+        setShowBattery(detail.showBatteryInMonitor);
+      }
+    };
+    window.addEventListener("desktop-settings-applied", handleApplied);
+
+    return () => {
+      if (unlisten) unlisten();
+      window.removeEventListener("desktop-settings-applied", handleApplied);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isActive) return;
     const fetchStats = () => {
       invoke<SystemStats>("get_system_stats").then(setStats).catch(() => {});
     };
     fetchStats();
-    const id = setInterval(fetchStats, 4000);
-
-    return () => {
-      clearInterval(id);
-      if (unlisten) unlisten();
-    };
-  }, []);
+    const id = setInterval(fetchStats, 5000);
+    return () => clearInterval(id);
+  }, [isActive]);
 
   return (
     <PanelShell
@@ -59,15 +73,17 @@ export const SystemMonitorView: React.FC<Props> = ({
       onUpdatePanel={onUpdatePanel}
       onDeletePanel={onDeletePanel}
     >
-      <div className="panel-body">
+      <div className="panel-body sysmon-body">
         {!stats ? (
-          <div className="empty-dropzone">Načítám stav počítače...</div>
+          <div className="empty-dropzone" style={{ height: "100%" }}>
+            Načítám stav počítače...
+          </div>
         ) : (
           <div className="stat-stack">
-            <div className="stat-item">
+            <div className="stat-card">
               <div className="stat-row">
                 <span className="stat-label">
-                  <Cpu size={13} /> Procesor (CPU)
+                  <Cpu /> <span>Procesor (CPU)</span>
                 </span>
                 <span className="stat-val">{Math.round(stats.cpuPercent)} %</span>
               </div>
@@ -82,10 +98,10 @@ export const SystemMonitorView: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="stat-item">
+            <div className="stat-card">
               <div className="stat-row">
                 <span className="stat-label">
-                  <MemoryStick size={13} /> Paměť (RAM)
+                  <MemoryStick /> <span>Paměť (RAM)</span>
                 </span>
                 <span className="stat-val">
                   {stats.ramUsedGb} / {stats.ramTotalGb} GB ({Math.round(stats.ramPercent)} %)
@@ -103,10 +119,10 @@ export const SystemMonitorView: React.FC<Props> = ({
             </div>
 
             {stats.disks.slice(0, 3).map((d) => (
-              <div key={d.mount} className="stat-item">
+              <div key={d.mount} className="stat-card">
                 <div className="stat-row">
                   <span className="stat-label">
-                    <HardDrive size={13} /> Disk {d.mount}
+                    <HardDrive /> <span>Disk {d.mount}</span>
                   </span>
                   <span className="stat-val">
                     {d.usedGb} / {d.totalGb} GB ({Math.round(d.percent)} %)
@@ -125,11 +141,13 @@ export const SystemMonitorView: React.FC<Props> = ({
             ))}
 
             {showBattery && stats.battery.present && (
-              <div className="stat-item">
+              <div className="stat-card">
                 <div className="stat-row">
                   <span className="stat-label">
-                    <BatteryCharging size={13} /> Baterie
-                    {stats.battery.charging ? " (nabíjí se)" : ""}
+                    <BatteryCharging />
+                    <span>
+                      Baterie{stats.battery.charging ? " (nabíjí se)" : ""}
+                    </span>
                   </span>
                   <span className="stat-val">{stats.battery.percent} %</span>
                 </div>

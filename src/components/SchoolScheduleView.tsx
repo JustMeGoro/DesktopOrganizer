@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { GraduationCap, Image as ImageIcon, List, Table2 } from "lucide-react";
 import { AppSettingsPayload, PanelConfig } from "../types";
+import { usePanelActive } from "../hooks/usePanelActive";
 import { PanelShell } from "./PanelShell";
 
 interface Props {
@@ -112,6 +113,7 @@ export const SchoolScheduleView: React.FC<Props> = ({
   const [now, setNow] = useState(() => new Date());
   const [displayMode, setDisplayMode] = useState<"interactive" | "image">("interactive");
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
+  const isActive = usePanelActive();
 
   const isWeekday = now.getDay() >= 1 && now.getDay() <= 5;
   const todayIdx = useMemo(() => {
@@ -134,7 +136,6 @@ export const SchoolScheduleView: React.FC<Props> = ({
   };
 
   useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 30000);
     loadSchedulePrefs();
 
     let unlisten: (() => void) | undefined;
@@ -147,10 +148,24 @@ export const SchoolScheduleView: React.FC<Props> = ({
       .catch(() => {});
 
     return () => {
-      clearInterval(id);
       if (unlisten) unlisten();
     };
   }, []);
+
+  useEffect(() => {
+    if (!isActive) return;
+    const syncTime = () => {
+      const next = new Date();
+      setNow((prev) =>
+        prev.getMinutes() === next.getMinutes() && prev.getHours() === next.getHours()
+          ? prev
+          : next
+      );
+    };
+    syncTime();
+    const id = setInterval(syncTime, 30000);
+    return () => clearInterval(id);
+  }, [isActive]);
 
   const isWide = panel.viewMode === "grid";
   const showingPhoto = displayMode === "image" && Boolean(imageDataUrl);

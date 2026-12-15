@@ -17,12 +17,13 @@ use windows::{
                 ABM_GETSTATE, ABM_GETTASKBARPOS, ABS_AUTOHIDE, APPBARDATA,
             },
             WindowsAndMessaging::{
-                EnumWindows, FindWindowExW, FindWindowW, GetParent, GetWindowLongPtrW,
-                SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, GWL_EXSTYLE,
-                GWL_STYLE, HWND_BOTTOM, SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-                SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
-                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_LONG_PTR_INDEX, WS_EX_APPWINDOW,
-                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_MINIMIZEBOX,
+                BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, EnumWindows, FindWindowExW,
+                FindWindowW, GetParent, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos,
+                ShowWindow, SystemParametersInfoW, GWL_EXSTYLE, GWL_STYLE, HWND_BOTTOM,
+                SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
+                SW_SHOW, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+                WINDOW_LONG_PTR_INDEX, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+                WS_EX_TRANSPARENT, WS_MINIMIZEBOX,
             },
         },
     },
@@ -288,6 +289,43 @@ pub fn hide_window_no_activate(raw_hwnd: *mut c_void) {
 #[cfg(not(windows))]
 pub fn hide_window_no_activate(_raw_hwnd: *mut c_void) {}
 
+/// Moves multiple windows simultaneously in ONE atomic DWM compositor commit on the UI thread
+/// (`BeginDeferWindowPos` / `DeferWindowPos` / `EndDeferWindowPos`) without resizing (`SWP_NOSIZE`),
+/// without Z-order reshuffling (`SWP_NOZORDER`), and without stealing focus (`SWP_NOACTIVATE`).
+#[cfg(windows)]
+pub fn move_windows_batch_atomic(moves: &[(isize, i32, i32)]) {
+    if moves.is_empty() {
+        return;
+    }
+    let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+    unsafe {
+        if let Ok(mut hdwp) = BeginDeferWindowPos(moves.len() as i32) {
+            let mut ok = true;
+            for &(raw_hwnd, x, y) in moves {
+                let hwnd = HWND(raw_hwnd as *mut c_void);
+                match DeferWindowPos(hdwp, hwnd, HWND::default(), x, y, 0, 0, flags) {
+                    Ok(next) => hdwp = next,
+                    Err(_) => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok && EndDeferWindowPos(hdwp).is_ok() {
+                return;
+            }
+        }
+        // Safe fallback if batch handle couldn't commit
+        for &(raw_hwnd, x, y) in moves {
+            let hwnd = HWND(raw_hwnd as *mut c_void);
+            let _ = SetWindowPos(hwnd, HWND::default(), x, y, 0, 0, flags);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn move_windows_batch_atomic(_moves: &[(isize, i32, i32)]) {}
+
 /// Atomically moves and resizes a window in a single GPU frame without stealing focus.
 #[cfg(windows)]
 pub fn set_window_bounds_atomic(raw_hwnd: *mut c_void, x: i32, y: i32, w: i32, h: i32) {
@@ -303,15 +341,25 @@ pub fn set_window_bounds_atomic(_raw_hwnd: *mut c_void, _x: i32, _y: i32, _w: i3
 /// Configures Windows autostart via HKCU\Software\Microsoft\Windows\CurrentVersion\Run.
 #[cfg(windows)]
 pub fn set_start_with_windows(enabled: bool) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
     use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
     let value_name = "DesktopOrganizer";
 
     if enabled {
         let exe = std::env::current_exe()
             .map_err(|e| format!("Nelze zjistit cestu k exe: {}", e))?;
-        let exe_str = format!("\"{}\"", exe.to_string_lossy());
+        let exe_lossy = exe.to_string_lossy();
+        if exe_lossy.to_lowercase().contains("\\target\\debug\\") {
+            return Err(
+                "Automatické spuštění funguje až v nainstalované (produkční) verzi aplikace."
+                    .to_string(),
+            );
+        }
+        let exe_str = format!("\"{}\"", exe_lossy);
         let status = Command::new("reg")
+            .creation_flags(CREATE_NO_WINDOW)
             .args([
                 "add", key, "/v", value_name, "/t", "REG_SZ", "/d", &exe_str, "/f",
             ])
@@ -322,10 +370,30 @@ pub fn set_start_with_windows(enabled: bool) -> Result<(), String> {
         }
     } else {
         let _ = Command::new("reg")
+            .creation_flags(CREATE_NO_WINDOW)
             .args(["delete", key, "/v", value_name, "/f"])
             .status();
     }
     Ok(())
+}
+
+/// Returns true if DesktopOrganizer is currently registered in Windows HKCU Run autostart.
+#[cfg(windows)]
+pub fn is_start_with_windows_enabled() -> bool {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    Command::new("reg")
+        .creation_flags(CREATE_NO_WINDOW)
+        .args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+            "/v",
+            "DesktopOrganizer",
+        ])
+        .output()
+        .map(|out| out.status.success())
+        .unwrap_or(false)
 }
 
 #[cfg(not(windows))]
@@ -333,14 +401,31 @@ pub fn set_start_with_windows(_enabled: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Shows or hides the native Windows desktop icons (`SHELLDLL_DefView`).
+#[cfg(not(windows))]
+pub fn is_start_with_windows_enabled() -> bool {
+    false
+}
+
+/// Shows or hides ONLY the native Windows desktop icons (`SysListView32` inside `SHELLDLL_DefView`)
+/// while ALWAYS keeping `SHELLDLL_DefView` itself visible so the desktop wallpaper NEVER disappears!
 #[cfg(windows)]
 pub fn set_native_desktop_icons_visible(visible: bool) -> bool {
     unsafe {
         if let Some(def_view) = find_desktop_def_view() {
-            let cmd = if visible { SW_SHOW } else { SW_HIDE };
-            let _ = ShowWindow(def_view, cmd);
-            return true;
+            // Ensure SHELLDLL_DefView itself is ALWAYS visible (hiding it hides the wallpaper on Win11!)
+            let _ = ShowWindow(def_view, SW_SHOW);
+            if let Ok(list_view) = FindWindowExW(
+                def_view,
+                HWND::default(),
+                w!("SysListView32"),
+                PCWSTR::null(),
+            ) {
+                if !list_view.0.is_null() {
+                    let cmd = if visible { SW_SHOW } else { SW_HIDE };
+                    let _ = ShowWindow(list_view, cmd);
+                    return true;
+                }
+            }
         }
     }
     false
