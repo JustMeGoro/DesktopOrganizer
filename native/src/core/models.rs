@@ -81,6 +81,9 @@ pub struct PanelConfig {
     pub view_mode: String,
     #[serde(default)]
     pub city: Option<String>,
+    /// Target monitor device ID (e.g. `\\.\DISPLAY2`). `None` = primary monitor.
+    #[serde(default)]
+    pub monitor_id: Option<String>,
 }
 
 fn default_opacity() -> f64 {
@@ -231,6 +234,8 @@ pub struct AppearanceSettings {
     pub schedule_display_mode: String,
     #[serde(default)]
     pub schedule_image_path: String,
+    #[serde(default = "default_peek_hotkey")]
+    pub peek_hotkey: String,
 }
 
 impl Default for AppearanceSettings {
@@ -273,6 +278,7 @@ impl Default for AppearanceSettings {
             google_calendar_ics_url: String::new(),
             schedule_display_mode: default_schedule_mode(),
             schedule_image_path: String::new(),
+            peek_hotkey: default_peek_hotkey(),
         }
     }
 }
@@ -298,7 +304,80 @@ fn default_grid_rows() -> u32 { 4 }
 fn default_grid_gap() -> u32 { 14 }
 fn default_grid_margin() -> u32 { 16 }
 fn default_schedule_mode() -> String { "interactive".to_string() }
+fn default_peek_hotkey() -> String { "Ctrl+Alt+P".to_string() }
 fn default_true() -> bool { true }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickActionItem {
+    pub id: String,
+    pub label: String,
+    pub action: String,
+    pub icon: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+pub fn default_quick_actions() -> Vec<QuickActionItem> {
+    vec![
+        QuickActionItem {
+            id: "qa-explorer".into(),
+            label: "Průzkumník".into(),
+            action: "explorer".into(),
+            icon: "folder".into(),
+            enabled: true,
+        },
+        QuickActionItem {
+            id: "qa-terminal".into(),
+            label: "Terminál".into(),
+            action: "terminal".into(),
+            icon: "terminal".into(),
+            enabled: true,
+        },
+        QuickActionItem {
+            id: "qa-peek".into(),
+            label: "Plocha".into(),
+            action: "desktop_peek".into(),
+            icon: "monitor".into(),
+            enabled: true,
+        },
+        QuickActionItem {
+            id: "qa-recycle".into(),
+            label: "Koš".into(),
+            action: "recycle_bin".into(),
+            icon: "trash".into(),
+            enabled: true,
+        },
+        QuickActionItem {
+            id: "qa-empty".into(),
+            label: "Vysypat".into(),
+            action: "empty_recycle".into(),
+            icon: "trash2".into(),
+            enabled: true,
+        },
+        QuickActionItem {
+            id: "qa-winset".into(),
+            label: "Win Nast.".into(),
+            action: "settings_win".into(),
+            icon: "sliders".into(),
+            enabled: true,
+        },
+        QuickActionItem {
+            id: "qa-lock".into(),
+            label: "Zamknout".into(),
+            action: "lock_pc".into(),
+            icon: "lock".into(),
+            enabled: true,
+        },
+        QuickActionItem {
+            id: "qa-settings".into(),
+            label: "Nastavení".into(),
+            action: "app_settings".into(),
+            icon: "settings".into(),
+            enabled: true,
+        },
+    ]
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -316,6 +395,8 @@ pub struct AppLayout {
     pub clipboard_history: Vec<ClipboardEntry>,
     #[serde(default)]
     pub favorites_dock: FavoritesDockData,
+    #[serde(default = "default_quick_actions")]
+    pub quick_actions: Vec<QuickActionItem>,
     #[serde(default)]
     pub profiles: Vec<LayoutProfile>,
     #[serde(default)]

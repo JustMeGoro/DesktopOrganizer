@@ -2,6 +2,7 @@ use crate::core::clipboard::read_clipboard_text;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputTarget {
+    PanelTitle(String),        // panel_id
     WeatherCity(String),       // panel_id
     CalendarNewTask(String),   // panel_id
     StickyNewReminder(String), // panel_id
@@ -26,7 +27,8 @@ impl ActiveInput {
 
     pub fn panel_id(&self) -> &str {
         match &self.target {
-            InputTarget::WeatherCity(id)
+            InputTarget::PanelTitle(id)
+            | InputTarget::WeatherCity(id)
             | InputTarget::CalendarNewTask(id)
             | InputTarget::StickyNewReminder(id)
             | InputTarget::StickyFreeNote(id) => id,

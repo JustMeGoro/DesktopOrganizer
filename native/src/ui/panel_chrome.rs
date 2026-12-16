@@ -44,6 +44,8 @@ pub fn draw_panel_chrome(
     theme: &ResolvedTheme,
     hovered_pt: Option<(f32, f32)>,
     panel_hovered: bool,
+    settings_open: bool,
+    editing_title: Option<&str>,
     locked: bool,
     hits: &mut HitList,
 ) -> PanelChromeLayout {
@@ -131,7 +133,7 @@ pub fn draw_panel_chrome(
         *rx -= 4.0;
     };
 
-    if panel_hovered || panel.collapsed {
+    if panel_hovered || panel.collapsed || settings_open {
         draw_hdr_btn(&mut rx, LucideIcon::X, HitAction::DeletePanel, true, hits);
         draw_hdr_btn(
             &mut rx,
@@ -144,6 +146,27 @@ pub fn draw_panel_chrome(
             false,
             hits,
         );
+        // Small per-panel settings button (gear icon)
+        rx -= btn_sz;
+        let gear_rect = RectF::new(rx, btn_y, btn_sz, btn_sz);
+        let gear_hov = hovered_pt
+            .map(|(hx, hy)| gear_rect.contains(hx, hy))
+            .unwrap_or(false);
+        if settings_open {
+            p.fill_rounded_rect(gear_rect, 6.0, theme.accent.with_alpha(0.28));
+        } else if gear_hov {
+            p.fill_rounded_rect(gear_rect, 6.0, theme.card_bg_hover);
+        }
+        let gear_col = if settings_open {
+            theme.accent
+        } else if gear_hov {
+            theme.text_primary
+        } else {
+            theme.text_muted
+        };
+        p.draw_lucide_centered(LucideIcon::Settings, gear_rect, 13.0, gear_col, 2.0);
+        hits.push(gear_rect, HitAction::TogglePanelSettings);
+        rx -= 4.0;
     }
 
     // Widget-specific header action buttons
@@ -285,16 +308,38 @@ pub fn draw_panel_chrome(
         (title_max_x - title_x).max(20.0),
         HEADER_HEIGHT,
     );
-    p.draw_text(
-        &panel.title,
-        title_rect,
-        theme.font_base,
-        FontWeight::SemiBold,
-        theme.text_primary,
-        TextAlign::Left,
-        VAlign::Center,
-        false,
-    );
+    if let Some(buf) = editing_title {
+        let inp_r = RectF::new(
+            title_rect.x - 4.0,
+            layout.header.y + 5.0,
+            (title_rect.w + 4.0).max(60.0),
+            HEADER_HEIGHT - 10.0,
+        );
+        p.fill_rounded_rect(inp_r, 6.0, Rgba::from_u8(10, 12, 18, 0.92));
+        p.stroke_rounded_rect(inp_r, 6.0, theme.accent, 1.2);
+        let disp = format!("{}|", buf);
+        p.draw_text(
+            &disp,
+            RectF::new(inp_r.x + 6.0, inp_r.y, (inp_r.w - 12.0).max(20.0), inp_r.h),
+            theme.font_base,
+            FontWeight::SemiBold,
+            Rgba::WHITE,
+            TextAlign::Left,
+            VAlign::Center,
+            false,
+        );
+    } else {
+        p.draw_text(
+            &panel.title,
+            title_rect,
+            theme.font_base,
+            FontWeight::SemiBold,
+            theme.text_primary,
+            TextAlign::Left,
+            VAlign::Center,
+            false,
+        );
+    }
 
     // Subtle bottom-right resize indicator when hovered and unlocked
     if panel_hovered && !locked && !panel.collapsed {

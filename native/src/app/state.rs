@@ -102,6 +102,23 @@ impl PomodoroState {
     }
 }
 
+/// Per-monitor geometry snapshot for the background click-through & Z-order worker.
+#[derive(Debug, Clone, Default)]
+pub struct MonitorHitInfo {
+    pub hwnd_raw: isize,
+    pub is_primary: bool,
+    pub work_x_px: i32,
+    pub work_y_px: i32,
+    pub work_w_px: i32,
+    pub work_h_px: i32,
+    pub work_x: f64,
+    pub work_y: f64,
+    pub work_w: f64,
+    pub work_h: f64,
+    pub scale: f64,
+    pub panel_rects: Vec<(f64, f64, f64, f64)>, // logical (x, y, w, h) in this monitor's space
+}
+
 /// Shared hit-test geometry snapshot read by the ultra-lightweight cursor click-through worker.
 #[derive(Debug, Clone, Default)]
 pub struct HitSnapshot {
@@ -109,12 +126,7 @@ pub struct HitSnapshot {
     pub peek_mode: bool,
     pub taskbar_reactive: bool,
     pub interactive_override: bool,
-    pub work_x: f64,
-    pub work_y: f64,
-    pub work_w: f64,
-    pub work_h: f64,
-    pub scale: f64,
-    pub panel_rects: Vec<(f64, f64, f64, f64)>, // logical (x, y, w, h)
+    pub monitors: Vec<MonitorHitInfo>,
 }
 
 pub struct RuntimeState {
@@ -143,6 +155,7 @@ pub struct RuntimeState {
     pub favorites_picker_open: bool,
     pub sticky_tab: u8, // 0 = Připomínky, 1 = Poznámka
     pub active_input: Option<ActiveInput>,
+    pub monitor_ids: Vec<String>,
 
     // Background worker messaging
     pub bg_tx: Sender<BgEvent>,
@@ -187,6 +200,7 @@ impl RuntimeState {
             favorites_picker_open: false,
             sticky_tab: 0,
             active_input: None,
+            monitor_ids: Vec::new(),
             bg_tx,
             bg_rx,
             media_tx: None,
@@ -535,11 +549,7 @@ impl RuntimeState {
 
     pub fn sync_hit_snapshot(
         &self,
-        work_x: f64,
-        work_y: f64,
-        work_w: f64,
-        work_h: f64,
-        scale: f64,
+        monitors: Vec<MonitorHitInfo>,
         peek_mode: bool,
         interactive_override: bool,
     ) {
@@ -548,20 +558,7 @@ impl RuntimeState {
             snap.peek_mode = peek_mode;
             snap.taskbar_reactive = self.layout.settings.taskbar_reactive_enabled;
             snap.interactive_override = interactive_override;
-            snap.work_x = work_x;
-            snap.work_y = work_y;
-            snap.work_w = work_w;
-            snap.work_h = work_h;
-            snap.scale = scale;
-            snap.panel_rects = self
-                .layout
-                .panels
-                .iter()
-                .map(|p| {
-                    let h = if p.collapsed { 38.0 } else { p.height };
-                    (p.x, p.y, p.width, h)
-                })
-                .collect();
+            snap.monitors = monitors;
         }
     }
 }

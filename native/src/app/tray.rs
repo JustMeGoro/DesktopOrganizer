@@ -2,6 +2,7 @@ use windows::{
     core::{w, PCWSTR},
     Win32::{
         Foundation::{HWND, POINT},
+        System::LibraryLoader::GetModuleHandleW,
         UI::{
             Shell::{
                 Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
@@ -33,13 +34,17 @@ pub struct TrayIcon {
 impl TrayIcon {
     pub fn add(hwnd: HWND) -> Self {
         unsafe {
+            let hinst = GetModuleHandleW(None).unwrap_or_default();
+            let hicon = LoadIconW(hinst, PCWSTR(1 as *const u16))
+                .or_else(|_| LoadIconW(None, IDI_APPLICATION))
+                .unwrap_or_default();
             let mut nid = NOTIFYICONDATAW {
                 cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
                 hWnd: hwnd,
                 uID: 1,
                 uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
                 uCallbackMessage: WM_TRAY_ICON,
-                hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
+                hIcon: hicon,
                 ..Default::default()
             };
             let tip: Vec<u16> = concat!("DesktopOrganizer v", env!("CARGO_PKG_VERSION"), " (Native)")

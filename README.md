@@ -2,15 +2,13 @@
 
 # DesktopOrganizer
 
-**A lightweight, glassmorphic desktop organizer & smart widget suite for Windows 11.**  
-Built with **Rust + Tauri v2 + Win32/DWM/WinRT** and **React 18 + TypeScript**.
+**An ultra-lightweight, pure-Rust glassmorphic desktop organizer & smart widget suite for Windows 11.**  
+Built with **Pure Rust + Win32 + Direct2D + DirectComposition + DirectWrite + WinRT** — zero Electron, zero WebView2, ultra-low RAM (~15–25 MB).
 
 [![Windows 11](https://img.shields.io/badge/Windows-11-0078D4?style=flat-square&logo=windows11&logoColor=white)](https://github.com/JustMeGoro/DesktopOrganizer/releases/latest)
-[![Tauri v2](https://img.shields.io/badge/Tauri-v2-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://v2.tauri.app/)
-[![Rust](https://img.shields.io/badge/Rust-Backend-CE422B?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![React + TypeScript](https://img.shields.io/badge/React_18-TypeScript-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
+[![Pure Rust](https://img.shields.io/badge/Pure_Rust-Direct2D_+_DirectComposition-CE422B?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Multi-Monitor](https://img.shields.io/badge/Multi--Monitor-Per--Monitor_DPI_v2-38bdf8?style=flat-square)](https://github.com/JustMeGoro/DesktopOrganizer/releases/latest)
 [![Release](https://img.shields.io/github/v/release/JustMeGoro/DesktopOrganizer?style=flat-square&color=38bdf8)](https://github.com/JustMeGoro/DesktopOrganizer/releases/latest)
-[![Installer Size](https://img.shields.io/badge/Installer-2.1_MB-22c55e?style=flat-square)](https://github.com/JustMeGoro/DesktopOrganizer/releases/latest)
 
 [**Download `installation.exe` (Latest Release)**](https://github.com/JustMeGoro/DesktopOrganizer/releases/latest) · [Features](#-features) · [Usage & Setup Guide](#-usage--configuration-guide) · [How It Works](#-how-it-works-under-the-hood) · [Build from Source](#-building-from-source)
 
@@ -62,7 +60,7 @@ Panels sit natively at the desktop layer (staying pinned through `Win+D` and `Wi
 | **Quick Actions Dock** | Responsive scrollbar-free grid (`8×1`, `4×2`, `2×4`, `1×8`) for Explorer, Terminal, **Desktop Peek**, Recycle Bin, Empty Bin, Windows Settings, Lock PC, and App Settings |
 | **Clock & Weather** | Live clock + date paired with real-time Open-Meteo weather, adaptive glass weather badge (scales cleanly to any aspect ratio), and clickable city picker |
 | **Calendar & Tasks** | Interactive monthly/weekly calendar, local to-do items, and live **Google Calendar `.ics`** feed sync |
-| **System Monitor** | Real-time CPU, RAM, Disk partitions, and toggleable Battery bar (hideable right from the widget header, right-click menu, or Settings when using the standalone Battery widget) |
+| **System Monitor** | Real-time CPU, RAM, Disk partitions, and toggleable Battery, CPU Temperature, GPU Usage, Network (↓/↑), and System Uptime — toggleable directly from the widget's gear menu or Settings |
 | **Battery** | Standalone battery percentage, charging state, and estimated remaining time via Win32 Power API |
 | **Now Playing (Media)** | System-wide Windows Media Control (WinRT SMTC) for Spotify, YouTube, Chrome, Edge, VLC — play/pause, next/previous, and click the source pill to focus the playing app |
 | **Favorites Dock** | App launcher with auto-discovered Windows Start Menu apps and **iOS-style expandable 2×2 folders** (e.g., Office, School, Creative) |
@@ -73,14 +71,18 @@ Panels sit natively at the desktop layer (staying pinned through `Win+D` and `Wi
 | **Recent Items** | Quick access to recently opened files and apps launched from DesktopOrganizer |
 
 ### Smart Window & Desktop Management
-- **Desktop Peek ("Plocha")**: One click smoothly slides every panel off the nearest monitor edge at 60 FPS and reveals your native Windows desktop icons (without touching your wallpaper). Click the floating top-right return pill to slide everything back.
+- **Multi-Monitor Support (Per-Monitor DPI v2)**: Runs an independent hardware-accelerated DirectComposition desktop canvas on every connected monitor with independent DPI scaling and grid metrics. Switch any widget or container between monitors in one click from its header gear icon (`M1` / `M2` badges shown in Settings, plus a 1-click *Reset all to Monitor 1* recovery button). Disconnected monitor layouts are safely preserved until the display reconnects.
+- **Per-Panel Settings Popover & Inline Renaming**: Every panel header features a compact gear button to switch monitors, toggle panel-specific options (e.g., System Monitor metrics, grid/list view, folder/city/schedule settings), or rename the panel inline. Automatically closes when clicking outside or switching apps.
+- **Configurable Global Hotkey**: Press `Ctrl+Alt+P` (customizable in **Settings → Profiles & Desktop**) from anywhere to trigger **Desktop Peek** instantly.
+- **Layout Backup (Export / Import)**: Export your complete desktop layout, profiles, and styling to a `.json` file and restore it anytime on any PC.
+- **Desktop Peek ("Plocha")**: One click (or global hotkey) smoothly slides every panel off the nearest monitor edge at 60 FPS and reveals your native Windows desktop icons (without touching your wallpaper). Click the floating top-right return pill to slide everything back.
 - **Smartphone-Style Desktop Grid**: Configurable columns, rows, gap, and outer margin. Dragging or resizing shows a subtle click-through grid preview and smoothly squeezes/shifts neighboring panels so windows **never overlap**.
-- **Auto-Hide Taskbar Aware**: Detects Windows taskbar position and auto-hide state via `SHAppBarMessage` so panels never collide with a sliding taskbar.
-- **Layout Profiles & Lock Mode**: Save complete desktop setups (e.g., *School*, *Work*, *Gaming*), overwrite or switch between them with animated transitions, and lock the desktop to prevent accidental drags or resizes.
+- **Reactive Auto-Hide Taskbar Dodge**: Detects Windows 11 auto-hide taskbar popups with zero-redraw DirectComposition GPU animations, smoothly shrinking bottom panels out of the way and gliding them back when the taskbar hides.
+- **Layout Profiles & Lock Mode**: Save complete desktop setups (e.g., *School*, *Work*, *Gaming*), overwrite or switch between them, and lock the desktop to prevent accidental drags or resizes.
 - **Custom Glassmorphic Visual Studio**:
   - Smooth perceptual background transparency from **0% (solid opaque)** to **100% (crystal-clear glass)** with real-time drag preview.
-  - Built-in themes plus a **Custom Color Studio** supporting **Solid** and **Multi-Angle Gradient** (`0°–360°`) backgrounds, custom accent colors, and automatic WCAG contrast text detection.
-  - Crisp anti-aliased rounded corners (`4px–22px`) without Windows 11 DWM corner artifacts.
+  - Built-in themes plus a **Custom Color Studio** supporting **Solid** and **Multi-Angle Gradient** (`0°–360°`) backgrounds, live HSL sliders, native Windows full-spectrum color picker, custom accent colors, and automatic contrast text detection.
+  - Crisp anti-aliased rounded corners (`4px–22px`) and vector Lucide icons rendered directly via Direct2D.
 
 ---
 
@@ -94,7 +96,7 @@ Panels sit natively at the desktop layer (staying pinned through `Win+D` and `Wi
    - **Start DesktopOrganizer automatically with Windows** (registers the installed production binary in `HKCU\...\Run` and stays synced with the in-app toggle).
 4. Uninstall anytime via Windows **Settings → Apps → Installed apps** (automatically cleans up desktop shortcuts and the startup registry entry).
 
-> **System Requirements:** Windows 11 (x64) with Microsoft Edge WebView2 Runtime (pre-installed on Windows 11).
+> **System Requirements:** Windows 11 (x64). Pure native Win32/Direct2D/DirectComposition — **no WebView2 or external runtime required**.
 
 ---
 

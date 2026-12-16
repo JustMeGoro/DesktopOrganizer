@@ -18,4 +18,7 @@ if not defined EXE (
         if not defined EXE set "EXE=%DIR%\%%F"
     )
 )
+for /f "tokens=1" %%P in ('tasklist /fi "imagename eq DesktopOrganizer*" /nh 2^>nul ^| findstr /i "DesktopOrganizer"') do (
+    taskkill /f /im "%%P" >nul 2>&1
+)
 start "" "%EXE%"

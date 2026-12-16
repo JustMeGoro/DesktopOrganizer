@@ -1,7 +1,8 @@
 use crate::app::state::RuntimeState;
 use crate::core::models::PanelKind;
 use crate::core::win32_desktop::{
-    configure_settings_window, get_window_scale, is_start_with_windows_enabled,
+    configure_settings_window, format_hotkey_from_vk, get_window_scale,
+    is_start_with_windows_enabled,
 };
 use crate::render::d2d::{D2dPainter, FontWeight, GraphicsEngine, RectF, TextAlign, VAlign};
 use crate::render::lucide_data::LucideIcon;
@@ -13,7 +14,7 @@ use windows::{
         Graphics::DirectComposition::{IDCompositionSurface, IDCompositionTarget, IDCompositionVisual},
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, LoadCursorW,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, LoadCursorW, LoadIconW,
             RegisterClassExW, SetForegroundWindow, ShowWindow, CS_HREDRAW, CS_VREDRAW,
             CW_USEDEFAULT, IDC_ARROW, SW_SHOW, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN,
             WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SIZE, WNDCLASSEXW,
@@ -44,6 +45,16 @@ pub enum SettingsAction {
     PickScheduleImage,
     FocusIcsUrl,
     SyncIcsNow,
+    MoveQuickActionUp(String),
+    MoveQuickActionDown(String),
+    ToggleQuickActionEnabled(String),
+    DeleteQuickAction(String),
+    FocusQuickActionLabel,
+    FocusQuickActionTarget,
+    SetQuickActionIcon(&'static str),
+    BrowseQuickActionTarget,
+    AddCustomQuickAction,
+    ResetQuickActions,
 
     CreateIconContainer,
     CreateFolderPortal,
@@ -86,6 +97,11 @@ pub enum SettingsAction {
     ToggleLockLayout,
     ToggleHideNativeIcons,
     ToggleStartWithWindows,
+    StartCapturePeekHotkey,
+    SetPeekHotkey(String),
+    ExportLayout,
+    ImportLayout,
+    ResetAllMonitorsToPrimary,
     LoadProfile(String),
     OverwriteProfile(String),
     DeleteProfile(String),
@@ -122,6 +138,8 @@ pub enum SettingsTextField {
     IcsUrl,
     NewProfileName,
     HexColor(ColorSlot),
+    QuickActionLabel,
+    QuickActionTarget,
 }
 
 pub struct SettingsWindow {
@@ -143,6 +161,10 @@ pub struct SettingsWindow {
     pub hex_buf: String,
     pub active_color_slot: ColorSlot,
     pub expanded_widget_cfg: Option<PanelKind>,
+    pub capturing_hotkey: bool,
+    pub qa_label_buf: String,
+    pub qa_target_buf: String,
+    pub qa_icon: &'static str,
 }
 
 const SETTINGS_CLASS: windows::core::PCWSTR = w!("DesktopOrganizerNativeSettings");
@@ -178,11 +200,14 @@ impl SettingsWindow {
         unsafe {
             let hinst = GetModuleHandleW(None).unwrap_or_default();
             if !SETTINGS_REGISTERED {
+                let hicon = LoadIconW(hinst, windows::core::PCWSTR(1 as *const u16)).unwrap_or_default();
                 let wc = WNDCLASSEXW {
                     cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
                     style: CS_HREDRAW | CS_VREDRAW,
                     lpfnWndProc: Some(settings_wnd_proc),
                     hInstance: hinst.into(),
+                    hIcon: hicon,
+                    hIconSm: hicon,
                     hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
                     lpszClassName: SETTINGS_CLASS,
                     ..Default::default()
@@ -243,6 +268,10 @@ impl SettingsWindow {
                 hex_buf: state.layout.settings.custom_color_1.clone(),
                 active_color_slot: ColorSlot::Custom1,
                 expanded_widget_cfg: None,
+                capturing_hotkey: false,
+                qa_label_buf: String::new(),
+                qa_target_buf: String::new(),
+                qa_icon: "zap",
             })
         }
     }
@@ -317,6 +346,8 @@ impl SettingsWindow {
             SettingsTextField::IcsUrl => &mut self.ics_buf,
             SettingsTextField::NewProfileName => &mut self.profile_name_buf,
             SettingsTextField::HexColor(_) => &mut self.hex_buf,
+            SettingsTextField::QuickActionLabel => &mut self.qa_label_buf,
+            SettingsTextField::QuickActionTarget => &mut self.qa_target_buf,
         };
         if ch == '\x08' {
             buf.pop();
@@ -324,11 +355,12 @@ impl SettingsWindow {
         }
         if ch == '\x16' {
             if let Some(clip) = crate::core::clipboard::read_clipboard_text() {
-                let clean = clip.replace(['\r', '\n', ' '], "");
                 if matches!(field, SettingsTextField::HexColor(_)) {
+                    let clean = clip.replace(['\r', '\n', ' '], "");
                     buf.clear();
                     buf.push_str(&clean.chars().take(7).collect::<String>());
                 } else {
+                    let clean = clip.replace(['\r', '\n'], "");
                     buf.push_str(&clean);
                 }
                 return true;
@@ -362,6 +394,10 @@ impl SettingsWindow {
         let hex_buf = self.hex_buf.clone();
         let active_color_slot = self.active_color_slot;
         let expanded_widget_cfg = self.expanded_widget_cfg.clone();
+        let capturing_hotkey = self.capturing_hotkey;
+        let qa_label_buf = self.qa_label_buf.clone();
+        let qa_target_buf = self.qa_target_buf.clone();
+        let qa_icon = self.qa_icon;
         let mut hits_local = Vec::new();
 
         gfx.draw_to_surface(&self.surface, self.scale, |p| {
@@ -476,6 +512,7 @@ impl SettingsWindow {
             match active_tab {
                 0 => draw_tab_widgets(
                     p, content, &mut y, state, hovered, active_field, &ics_buf, expanded_widget_cfg.as_ref(),
+                    &qa_label_buf, &qa_target_buf, qa_icon,
                     card_bg, card_hov, border, accent, text_pri, text_sec, text_mut, &mut hits_local,
                 ),
                 1 => draw_tab_containers(
@@ -491,7 +528,7 @@ impl SettingsWindow {
                     card_bg, card_hov, border, accent, text_pri, text_sec, text_mut, &mut hits_local,
                 ),
                 _ => draw_tab_profiles(
-                    p, content, &mut y, state, hovered, active_field, &profile_buf,
+                    p, content, &mut y, state, hovered, active_field, &profile_buf, capturing_hotkey,
                     card_bg, card_hov, border, accent, text_pri, text_sec, text_mut, &mut hits_local,
                 ),
             }
@@ -701,6 +738,16 @@ fn draw_button(
     });
 }
 
+fn panel_monitor_badge(monitor_id: Option<&str>, monitor_ids: &[String]) -> String {
+    match monitor_id {
+        None => "M1".to_string(),
+        Some(id) => match monitor_ids.iter().position(|m| m == id) {
+            Some(idx) => format!("M{}", idx + 1),
+            None => "M?".to_string(),
+        },
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_tab_widgets(
     p: &D2dPainter<'_>,
@@ -711,6 +758,9 @@ fn draw_tab_widgets(
     active_field: Option<SettingsTextField>,
     ics_buf: &str,
     expanded_cfg: Option<&PanelKind>,
+    qa_label_buf: &str,
+    qa_target_buf: &str,
+    qa_icon: &str,
     card_bg: Rgba,
     card_hov: Rgba,
     border: Rgba,
@@ -737,10 +787,14 @@ fn draw_tab_widgets(
             cw,
             ch,
         );
-        let enabled = state.layout.panels.iter().any(|pn| pn.kind == *kind);
+        let enabled_panel = state.layout.panels.iter().find(|pn| pn.kind == *kind);
+        let enabled = enabled_panel.is_some();
         let has_cfg = matches!(
             kind,
-            PanelKind::SystemMonitor | PanelKind::CalendarTasks | PanelKind::SchoolSchedule
+            PanelKind::SystemMonitor
+                | PanelKind::CalendarTasks
+                | PanelKind::SchoolSchedule
+                | PanelKind::QuickDock
         );
         let cfg_open = expanded_cfg == Some(kind);
 
@@ -768,7 +822,8 @@ fn draw_tab_widgets(
             );
         }
 
-        let right_reserve = if has_cfg { 82.0 } else { 58.0 };
+        let show_mon_badge = enabled && (state.monitor_ids.len() > 1 || enabled_panel.and_then(|pn| pn.monitor_id.as_ref()).is_some());
+        let right_reserve = (if has_cfg { 82.0 } else { 58.0 }) + if show_mon_badge { 32.0 } else { 0.0 };
         p.draw_text(
             kind.display_label(),
             RectF::new(rect.x + 12.0, rect.y, (rect.w - right_reserve).max(40.0), rect.h),
@@ -781,6 +836,23 @@ fn draw_tab_widgets(
         );
 
         let status_right = if has_cfg { rect.right() - 40.0 } else { rect.right() - 10.0 };
+        if let Some(pn) = enabled_panel {
+            if show_mon_badge {
+                let badge = panel_monitor_badge(pn.monitor_id.as_deref(), &state.monitor_ids);
+                let br = RectF::new(status_right - 66.0, rect.y + 13.0, 26.0, 18.0);
+                p.fill_rounded_rect(br, 5.0, Rgba::from_u8(255, 255, 255, 0.12));
+                p.draw_text(
+                    &badge,
+                    br,
+                    9.5,
+                    FontWeight::Bold,
+                    text_sec,
+                    TextAlign::Center,
+                    VAlign::Center,
+                    false,
+                );
+            }
+        }
         p.draw_text(
             if enabled { "ZAP" } else { "VYP" },
             RectF::new(status_right - 36.0, rect.y, 36.0, rect.h),
@@ -838,6 +910,7 @@ fn draw_tab_widgets(
             PanelKind::SystemMonitor => 316.0,
             PanelKind::CalendarTasks => 66.0,
             PanelKind::SchoolSchedule => 98.0,
+            PanelKind::QuickDock => (state.layout.quick_actions.len() as f32) * 36.0 + 186.0,
             _ => 0.0,
         };
         if inner_h > 0.0 {
@@ -991,6 +1064,272 @@ fn draw_tab_widgets(
                         hovered, card_bg, card_hov, accent, text_pri, SettingsAction::PickScheduleImage, hits,
                     );
                 }
+                PanelKind::QuickDock => {
+                    let count = state.layout.quick_actions.len();
+                    for (idx, qa) in state.layout.quick_actions.iter().enumerate() {
+                        let row_r = RectF::new(ix, iy, iw, 32.0);
+                        p.fill_rounded_rect(row_r, 7.0, card_bg);
+                        let icon = crate::ui::widgets::quick_dock::quick_action_icon(&qa.icon);
+                        p.draw_lucide(
+                            icon,
+                            RectF::new(row_r.x + 8.0, row_r.y + 9.0, 14.0, 14.0),
+                            if qa.enabled { text_pri } else { text_mut },
+                            1.9,
+                        );
+                        let is_custom = qa.action.starts_with("custom:");
+                        let right_ctrl_w = if is_custom { 156.0 } else { 126.0 };
+                        let title_txt = if is_custom {
+                            let tgt = qa.action.trim_start_matches("custom:");
+                            format!("{}  ·  {}", qa.label, tgt)
+                        } else {
+                            qa.label.clone()
+                        };
+                        p.draw_text(
+                            &title_txt,
+                            RectF::new(row_r.x + 28.0, row_r.y, (row_r.w - right_ctrl_w - 32.0).max(40.0), row_r.h),
+                            11.5,
+                            FontWeight::Medium,
+                            if qa.enabled { text_pri } else { text_mut },
+                            TextAlign::Left,
+                            VAlign::Center,
+                            false,
+                        );
+
+                        let mut bx = row_r.right() - 4.0;
+                        if is_custom {
+                            bx -= 26.0;
+                            draw_button(
+                                p,
+                                RectF::new(bx, row_r.y + 4.0, 26.0, 24.0),
+                                "×",
+                                false,
+                                hovered,
+                                Rgba::from_u8(120, 35, 42, 0.8),
+                                Rgba::from_u8(190, 45, 55, 0.95),
+                                accent,
+                                Rgba::WHITE,
+                                SettingsAction::DeleteQuickAction(qa.id.clone()),
+                                hits,
+                            );
+                            bx -= 4.0;
+                        }
+                        bx -= 46.0;
+                        draw_button(
+                            p,
+                            RectF::new(bx, row_r.y + 4.0, 46.0, 24.0),
+                            if qa.enabled { "ZAP" } else { "VYP" },
+                            qa.enabled,
+                            hovered,
+                            Rgba::from_u8(42, 46, 58, 1.0),
+                            card_hov,
+                            accent,
+                            text_pri,
+                            SettingsAction::ToggleQuickActionEnabled(qa.id.clone()),
+                            hits,
+                        );
+                        bx -= 4.0;
+                        bx -= 26.0;
+                        if idx + 1 < count {
+                            draw_button(
+                                p,
+                                RectF::new(bx, row_r.y + 4.0, 26.0, 24.0),
+                                "↓",
+                                false,
+                                hovered,
+                                Rgba::from_u8(42, 46, 58, 1.0),
+                                card_hov,
+                                accent,
+                                text_pri,
+                                SettingsAction::MoveQuickActionDown(qa.id.clone()),
+                                hits,
+                            );
+                        }
+                        bx -= 4.0;
+                        bx -= 26.0;
+                        if idx > 0 {
+                            draw_button(
+                                p,
+                                RectF::new(bx, row_r.y + 4.0, 26.0, 24.0),
+                                "↑",
+                                false,
+                                hovered,
+                                Rgba::from_u8(42, 46, 58, 1.0),
+                                card_hov,
+                                accent,
+                                text_pri,
+                                SettingsAction::MoveQuickActionUp(qa.id.clone()),
+                                hits,
+                            );
+                        }
+                        iy += 36.0;
+                    }
+
+                    // Add custom Quick Action section
+                    iy += 6.0;
+                    p.draw_line(ix, iy, ix + iw, iy, Rgba::from_u8(255, 255, 255, 0.08), 1.0);
+                    iy += 8.0;
+                    p.draw_text(
+                        "Přidat vlastní tlačítko (aplikace, složka, URL nebo příkaz):",
+                        RectF::new(ix, iy, iw, 18.0),
+                        11.5,
+                        FontWeight::SemiBold,
+                        text_sec,
+                        TextAlign::Left,
+                        VAlign::Center,
+                        false,
+                    );
+                    iy += 22.0;
+
+                    // Row 1: Label input + Target input + Browse button
+                    let lbl_w = (iw * 0.30).clamp(110.0, 170.0);
+                    let browse_w = 88.0;
+                    let tgt_w = (iw - lbl_w - browse_w - 16.0).max(100.0);
+
+                    let lbl_r = RectF::new(ix, iy, lbl_w, 30.0);
+                    let ed_lbl = active_field == Some(SettingsTextField::QuickActionLabel);
+                    p.fill_rounded_rect(lbl_r, 7.0, Rgba::from_u8(12, 14, 18, 1.0));
+                    p.stroke_rounded_rect(lbl_r, 7.0, if ed_lbl { accent } else { border }, 1.0);
+                    let lbl_disp = if ed_lbl {
+                        format!("{}|", qa_label_buf)
+                    } else if qa_label_buf.is_empty() {
+                        "Název (např. YouTube)".to_string()
+                    } else {
+                        qa_label_buf.to_string()
+                    };
+                    p.draw_text(
+                        &lbl_disp,
+                        lbl_r.inset(6.0),
+                        11.0,
+                        FontWeight::Normal,
+                        if qa_label_buf.is_empty() && !ed_lbl { text_mut } else { text_pri },
+                        TextAlign::Left,
+                        VAlign::Center,
+                        false,
+                    );
+                    hits.push(SHit {
+                        rect: lbl_r,
+                        action: SettingsAction::FocusQuickActionLabel,
+                        slider: None,
+                    });
+
+                    let tgt_r = RectF::new(lbl_r.right() + 8.0, iy, tgt_w, 30.0);
+                    let ed_tgt = active_field == Some(SettingsTextField::QuickActionTarget);
+                    p.fill_rounded_rect(tgt_r, 7.0, Rgba::from_u8(12, 14, 18, 1.0));
+                    p.stroke_rounded_rect(tgt_r, 7.0, if ed_tgt { accent } else { border }, 1.0);
+                    let tgt_disp = if ed_tgt {
+                        format!("{}|", qa_target_buf)
+                    } else if qa_target_buf.is_empty() {
+                        "https://… nebo cesta k .exe".to_string()
+                    } else {
+                        qa_target_buf.to_string()
+                    };
+                    p.draw_text(
+                        &tgt_disp,
+                        tgt_r.inset(6.0),
+                        11.0,
+                        FontWeight::Normal,
+                        if qa_target_buf.is_empty() && !ed_tgt { text_mut } else { text_pri },
+                        TextAlign::Left,
+                        VAlign::Center,
+                        false,
+                    );
+                    hits.push(SHit {
+                        rect: tgt_r,
+                        action: SettingsAction::FocusQuickActionTarget,
+                        slider: None,
+                    });
+
+                    draw_button(
+                        p,
+                        RectF::new(tgt_r.right() + 8.0, iy, browse_w, 30.0),
+                        "Vybrat…",
+                        false,
+                        hovered,
+                        card_bg,
+                        card_hov,
+                        accent,
+                        text_pri,
+                        SettingsAction::BrowseQuickActionTarget,
+                        hits,
+                    );
+                    iy += 38.0;
+
+                    // Row 2: Icon picker
+                    p.draw_text(
+                        "Ikona:",
+                        RectF::new(ix, iy, 46.0, 28.0),
+                        11.0,
+                        FontWeight::SemiBold,
+                        text_sec,
+                        TextAlign::Left,
+                        VAlign::Center,
+                        false,
+                    );
+                    let icon_opts: [(&'static str, LucideIcon); 8] = [
+                        ("zap", LucideIcon::Zap),
+                        ("external", LucideIcon::ExternalLink),
+                        ("folder", LucideIcon::FolderOpen),
+                        ("terminal", LucideIcon::Terminal),
+                        ("music", LucideIcon::Music2),
+                        ("calendar", LucideIcon::Calendar),
+                        ("sparkles", LucideIcon::Sparkles),
+                        ("settings", LucideIcon::Settings),
+                    ];
+                    for (i, (key, ic)) in icon_opts.iter().enumerate() {
+                        let ir = RectF::new(ix + 50.0 + i as f32 * 32.0, iy, 28.0, 28.0);
+                        let sel = qa_icon == *key;
+                        let ihov = hovered.map(|(hx, hy)| ir.contains(hx, hy)).unwrap_or(false);
+                        p.fill_rounded_rect(
+                            ir,
+                            7.0,
+                            if sel {
+                                accent.with_alpha(0.28)
+                            } else if ihov {
+                                card_hov
+                            } else {
+                                card_bg
+                            },
+                        );
+                        if sel {
+                            p.stroke_rounded_rect(ir, 7.0, accent, 1.0);
+                        }
+                        p.draw_lucide_centered(*ic, ir, 13.5, if sel { text_pri } else { text_sec }, 1.9);
+                        hits.push(SHit {
+                            rect: ir,
+                            action: SettingsAction::SetQuickActionIcon(key),
+                            slider: None,
+                        });
+                    }
+                    iy += 36.0;
+
+                    // Row 3: Add button + Reset defaults button
+                    draw_button(
+                        p,
+                        RectF::new(ix, iy, 150.0, 32.0),
+                        "+ Přidat akci",
+                        true,
+                        hovered,
+                        card_bg,
+                        card_hov,
+                        accent,
+                        text_pri,
+                        SettingsAction::AddCustomQuickAction,
+                        hits,
+                    );
+                    draw_button(
+                        p,
+                        RectF::new(ix + 158.0, iy, 146.0, 32.0),
+                        "Obnovit výchozí",
+                        false,
+                        hovered,
+                        card_bg,
+                        card_hov,
+                        accent,
+                        text_pri,
+                        SettingsAction::ResetQuickActions,
+                        hits,
+                    );
+                }
                 _ => {}
             }
             *y += panel_r.h + 10.0;
@@ -1044,9 +1383,10 @@ fn draw_tab_containers(
                 .unwrap_or_else(|| "Nevybraná složka".to_string()),
             _ => format!("{} položek", panel.items.len()),
         };
+        let mon_badge = panel_monitor_badge(panel.monitor_id.as_deref(), &state.monitor_ids);
         p.draw_text(
             &panel.title,
-            RectF::new(r.x + 12.0, r.y + 4.0, r.w - 100.0, 20.0),
+            RectF::new(r.x + 12.0, r.y + 4.0, r.w - 138.0, 20.0),
             12.5,
             FontWeight::SemiBold,
             text_pri,
@@ -1054,9 +1394,21 @@ fn draw_tab_containers(
             VAlign::Center,
             false,
         );
+        let br = RectF::new(r.right() - 118.0, r.y + 13.0, 28.0, 20.0);
+        p.fill_rounded_rect(br, 5.0, accent.with_alpha(0.18));
+        p.draw_text(
+            &mon_badge,
+            br,
+            10.0,
+            FontWeight::Bold,
+            accent,
+            TextAlign::Center,
+            VAlign::Center,
+            false,
+        );
         p.draw_text(
             &sub,
-            RectF::new(r.x + 12.0, r.y + 24.0, r.w - 100.0, 16.0),
+            RectF::new(r.x + 12.0, r.y + 24.0, r.w - 138.0, 16.0),
             10.5,
             FontWeight::Normal,
             text_mut,
@@ -1736,6 +2088,7 @@ fn draw_tab_profiles(
     hovered: Option<(f32, f32)>,
     active_field: Option<SettingsTextField>,
     profile_buf: &str,
+    capturing_hotkey: bool,
     card_bg: Rgba,
     card_hov: Rgba,
     border: Rgba,
@@ -1768,6 +2121,120 @@ fn draw_tab_profiles(
         is_start_with_windows_enabled(), hovered, card_bg, card_hov, accent, text_pri, text_mut,
         SettingsAction::ToggleStartWithWindows, hits,
     );
+
+    // Global Hotkey card for Desktop Peek
+    let hk_r = RectF::new(content.x, *y, content.w, 54.0);
+    p.fill_rounded_rect(hk_r, 9.0, card_bg);
+    if capturing_hotkey {
+        p.stroke_rounded_rect(hk_r, 9.0, accent, 1.3);
+    }
+    p.draw_text(
+        "Klávesová zkratka (Desktop Peek)",
+        RectF::new(hk_r.x + 12.0, hk_r.y + 6.0, hk_r.w - 245.0, 20.0),
+        12.5,
+        FontWeight::SemiBold,
+        text_pri,
+        TextAlign::Left,
+        VAlign::Center,
+        false,
+    );
+    let hk_sub = if capturing_hotkey {
+        "Stiskni požadovanou kombinaci kláves (Esc = zrušit)…"
+    } else {
+        "Globální zkratka pro rychlé schování / zobrazení panelů"
+    };
+    p.draw_text(
+        hk_sub,
+        RectF::new(hk_r.x + 12.0, hk_r.y + 27.0, hk_r.w - 245.0, 18.0),
+        10.5,
+        FontWeight::Normal,
+        if capturing_hotkey { accent } else { text_mut },
+        TextAlign::Left,
+        VAlign::Center,
+        false,
+    );
+    let cur_hk = if capturing_hotkey {
+        "Čekám…".to_string()
+    } else if state.layout.settings.peek_hotkey.is_empty() {
+        "Vypnuto".to_string()
+    } else {
+        state.layout.settings.peek_hotkey.clone()
+    };
+    draw_button(
+        p,
+        RectF::new(hk_r.right() - 228.0, hk_r.y + 12.0, 140.0, 30.0),
+        &cur_hk,
+        capturing_hotkey,
+        hovered,
+        Rgba::from_u8(16, 20, 28, 1.0),
+        card_hov,
+        accent,
+        text_pri,
+        SettingsAction::StartCapturePeekHotkey,
+        hits,
+    );
+    draw_button(
+        p,
+        RectF::new(hk_r.right() - 82.0, hk_r.y + 12.0, 72.0, 30.0),
+        "Vypnout",
+        false,
+        hovered,
+        Rgba::from_u8(42, 46, 58, 1.0),
+        card_hov,
+        accent,
+        text_pri,
+        SettingsAction::SetPeekHotkey(String::new()),
+        hits,
+    );
+    *y += 62.0;
+
+    // Backup (Export / Import) & Multi-monitor recovery row
+    let has_sec = state.monitor_ids.len() > 1
+        || state.layout.panels.iter().any(|pn| pn.monitor_id.is_some());
+    let cols_n = if has_sec { 3.0 } else { 2.0 };
+    let bw = (content.w - 8.0 * (cols_n - 1.0)) / cols_n;
+    draw_button(
+        p,
+        RectF::new(content.x, *y, bw, 34.0),
+        "Exportovat rozložení…",
+        false,
+        hovered,
+        card_bg,
+        card_hov,
+        accent,
+        text_pri,
+        SettingsAction::ExportLayout,
+        hits,
+    );
+    draw_button(
+        p,
+        RectF::new(content.x + bw + 8.0, *y, bw, 34.0),
+        "Importovat rozložení…",
+        false,
+        hovered,
+        card_bg,
+        card_hov,
+        accent,
+        text_pri,
+        SettingsAction::ImportLayout,
+        hits,
+    );
+    if has_sec {
+        draw_button(
+            p,
+            RectF::new(content.x + (bw + 8.0) * 2.0, *y, bw, 34.0),
+            "Vše na Monitor 1",
+            false,
+            hovered,
+            card_bg,
+            card_hov,
+            accent,
+            text_pri,
+            SettingsAction::ResetAllMonitorsToPrimary,
+            hits,
+        );
+    }
+    *y += 46.0;
 
     *y += 8.0;
     draw_section_title(p, content.x, y, content.w, "Profily rozložení", text_pri);
@@ -1904,6 +2371,14 @@ pub fn handle_settings_window_msg(
                             win.active_field = None;
                             action = Some(SettingsAction::SetColorHex(slot, val));
                         }
+                        Some(SettingsTextField::QuickActionLabel) => {
+                            win.active_field = Some(SettingsTextField::QuickActionTarget);
+                            win.render(gfx, state);
+                        }
+                        Some(SettingsTextField::QuickActionTarget) => {
+                            win.active_field = None;
+                            action = Some(SettingsAction::AddCustomQuickAction);
+                        }
                         None => {}
                     }
                 } else if ch == '\x1b' {
@@ -1924,7 +2399,15 @@ pub fn handle_settings_window_msg(
             }
         }
         WM_KEYDOWN => {
-            if wparam.0 == 0x1B {
+            if win.capturing_hotkey {
+                if wparam.0 == 0x1B {
+                    win.capturing_hotkey = false;
+                    win.render(gfx, state);
+                } else if let Some(spec) = format_hotkey_from_vk(wparam.0 as u32) {
+                    win.capturing_hotkey = false;
+                    action = Some(SettingsAction::SetPeekHotkey(spec));
+                }
+            } else if wparam.0 == 0x1B {
                 win.active_field = None;
                 win.render(gfx, state);
             }

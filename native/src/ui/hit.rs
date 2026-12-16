@@ -6,6 +6,7 @@ pub enum HitAction {
     // Panel chrome
     ToggleCollapse,
     DeletePanel,
+    TogglePanelSettings,
     OpenSettings,
     TogglePanelViewMode, // grid <-> list
     ToggleMonitorBattery,
@@ -44,6 +45,7 @@ pub enum HitAction {
     FavoritesUnpinApp(String),
     FavoritesAddAppToFolder(String, String), // (folder_id, path)
     FavoritesRemoveFromFolder(String, String),
+    FavoritesDeleteFolder(String),
     FavoritesBrowseApp,
 
     // Calendar & Tasks

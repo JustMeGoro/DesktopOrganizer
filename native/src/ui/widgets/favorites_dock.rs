@@ -111,7 +111,7 @@ pub fn draw(
 
             p.draw_text(
                 &folder.name,
-                RectF::new(back_r.right() + 8.0, body.y, body.w - 80.0, top_h),
+                RectF::new(back_r.right() + 8.0, body.y, (body.w - 108.0).max(40.0), top_h),
                 theme.font_base,
                 FontWeight::Bold,
                 theme.text_primary,
@@ -119,6 +119,20 @@ pub fn draw(
                 VAlign::Center,
                 false,
             );
+
+            let del_r = RectF::new(body.right() - 28.0, body.y, 28.0, top_h);
+            let del_hov = hovered_pt.map(|(hx, hy)| del_r.contains(hx, hy)).unwrap_or(false);
+            p.fill_rounded_rect(
+                del_r,
+                6.0,
+                if del_hov {
+                    Rgba::from_u8(239, 68, 68, 0.82)
+                } else {
+                    Rgba::from_u8(239, 68, 68, 0.25)
+                },
+            );
+            p.draw_lucide_centered(LucideIcon::Trash2, del_r, 13.0, Rgba::WHITE, 2.0);
+            hits.push(del_r, HitAction::FavoritesDeleteFolder(folder.id.clone()));
 
             let grid_r = RectF::new(body.x, body.y + top_h + 6.0, body.w, (body.h - top_h - 6.0).max(0.0));
             draw_app_grid(p, grid_r, &folder.paths, Some(open_fid), scroll, theme, hovered_pt, hits);
@@ -184,6 +198,13 @@ pub fn draw(
             false,
         );
         hits.push(rect, HitAction::FavoritesOpenFolder(Some(folder.id.clone())));
+
+        if hov {
+            let rm_r = RectF::new(rect.right() - 16.0, rect.y + 2.0, 14.0, 14.0);
+            p.fill_rounded_rect(rm_r, 4.0, Rgba::from_u8(239, 68, 68, 0.78));
+            p.draw_lucide_centered(LucideIcon::X, rm_r, 9.5, Rgba::WHITE, 2.2);
+            hits.push(rm_r, HitAction::FavoritesDeleteFolder(folder.id.clone()));
+        }
     }
 
     // Draw pinned apps

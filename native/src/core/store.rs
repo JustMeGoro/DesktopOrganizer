@@ -1,7 +1,7 @@
 use crate::core::files::{discover_installed_apps, downloads_directory, scan_and_categorize_desktop};
 use crate::core::models::{
-    AppFolder, AppLayout, AppearanceSettings, FavoritesDockData, LayoutProfile, PanelConfig,
-    PanelKind, ReminderItem, TaskItem,
+    default_quick_actions, AppFolder, AppLayout, AppearanceSettings, FavoritesDockData,
+    LayoutProfile, PanelConfig, PanelKind, ReminderItem, TaskItem,
 };
 use chrono::Local;
 use std::fs;
@@ -69,6 +69,7 @@ pub fn default_panel_for_kind(kind: PanelKind, id: String) -> PanelConfig {
             folder_path: None,
             view_mode: "grid".to_string(),
             city: None,
+            monitor_id: None,
         },
         PanelKind::FolderPortal => PanelConfig {
             id,
@@ -85,6 +86,7 @@ pub fn default_panel_for_kind(kind: PanelKind, id: String) -> PanelConfig {
             folder_path: Some(downloads),
             view_mode: "list".to_string(),
             city: None,
+            monitor_id: None,
         },
         PanelKind::ClockWeather => PanelConfig {
             id,
@@ -101,6 +103,7 @@ pub fn default_panel_for_kind(kind: PanelKind, id: String) -> PanelConfig {
             folder_path: None,
             view_mode: "grid".to_string(),
             city: Some("Praha".to_string()),
+            monitor_id: None,
         },
         PanelKind::CalendarTasks => PanelConfig {
             id,
@@ -117,6 +120,7 @@ pub fn default_panel_for_kind(kind: PanelKind, id: String) -> PanelConfig {
             folder_path: None,
             view_mode: "list".to_string(),
             city: None,
+            monitor_id: None,
         },
         PanelKind::SystemMonitor => PanelConfig {
             id,
@@ -133,6 +137,7 @@ pub fn default_panel_for_kind(kind: PanelKind, id: String) -> PanelConfig {
             folder_path: None,
             view_mode: "list".to_string(),
             city: None,
+            monitor_id: None,
         },
         PanelKind::Battery => PanelConfig {
             id,
@@ -149,6 +154,7 @@ pub fn default_panel_for_kind(kind: PanelKind, id: String) -> PanelConfig {
             folder_path: None,
             view_mode: "grid".to_string(),
             city: None,
+            monitor_id: None,
         },
         PanelKind::RecentItems => PanelConfig {
             id,
@@ -165,6 +171,7 @@ pub fn default_panel_for_kind(kind: PanelKind, id: String) -> PanelConfig {
             folder_path: None,
             view_mode: "list".to_string(),
             city: None,
+            monitor_id: None,
         },
         PanelKind::MediaControl => PanelConfig {
             id,
@@ -181,6 +188,7 @@ pub fn default_panel_for_kind(kind: PanelKind, id: String) -> PanelConfig {
             folder_path: None,
             view_mode: "grid".to_string(),
             city: None,
+            monitor_id: None,
         },
         PanelKind::QuickDock => PanelConfig {
             id,
@@ -197,6 +205,7 @@ pub fn default_panel_for_kind(kind: PanelKind, id: String) -> PanelConfig {
             folder_path: None,
             view_mode: "grid".to_string(),
             city: None,
+            monitor_id: None,
         },
         PanelKind::StickyNotes => PanelConfig {
             id,
@@ -213,6 +222,7 @@ pub fn default_panel_for_kind(kind: PanelKind, id: String) -> PanelConfig {
             folder_path: None,
             view_mode: "list".to_string(),
             city: None,
+            monitor_id: None,
         },
         PanelKind::ClipboardHistory => PanelConfig {
             id,
@@ -229,6 +239,7 @@ pub fn default_panel_for_kind(kind: PanelKind, id: String) -> PanelConfig {
             folder_path: None,
             view_mode: "list".to_string(),
             city: None,
+            monitor_id: None,
         },
         PanelKind::PomodoroTimer => PanelConfig {
             id,
@@ -245,6 +256,7 @@ pub fn default_panel_for_kind(kind: PanelKind, id: String) -> PanelConfig {
             folder_path: None,
             view_mode: "grid".to_string(),
             city: None,
+            monitor_id: None,
         },
         PanelKind::SchoolSchedule => PanelConfig {
             id,
@@ -261,6 +273,7 @@ pub fn default_panel_for_kind(kind: PanelKind, id: String) -> PanelConfig {
             folder_path: None,
             view_mode: "list".to_string(),
             city: None,
+            monitor_id: None,
         },
         PanelKind::FavoritesDock => PanelConfig {
             id,
@@ -277,6 +290,7 @@ pub fn default_panel_for_kind(kind: PanelKind, id: String) -> PanelConfig {
             folder_path: None,
             view_mode: "grid".to_string(),
             city: None,
+            monitor_id: None,
         },
     }
 }
@@ -344,6 +358,7 @@ pub fn build_default_profiles(base_panels: &[PanelConfig]) -> Vec<LayoutProfile>
             folder_path: None,
             view_mode: "grid".to_string(),
             city: None,
+            monitor_id: None,
         },
         PanelConfig {
             id: "downloads".to_string(),
@@ -360,6 +375,7 @@ pub fn build_default_profiles(base_panels: &[PanelConfig]) -> Vec<LayoutProfile>
             folder_path: Some(downloads),
             view_mode: "list".to_string(),
             city: None,
+            monitor_id: None,
         },
     ];
 
@@ -406,6 +422,7 @@ pub fn build_default_layout() -> AppLayout {
             folder_path: None,
             view_mode: "grid".to_string(),
             city: None,
+            monitor_id: None,
         },
         PanelConfig {
             id: "folders".to_string(),
@@ -422,6 +439,7 @@ pub fn build_default_layout() -> AppLayout {
             folder_path: None,
             view_mode: "grid".to_string(),
             city: None,
+            monitor_id: None,
         },
         PanelConfig {
             id: "downloads".to_string(),
@@ -438,6 +456,7 @@ pub fn build_default_layout() -> AppLayout {
             folder_path: Some(downloads),
             view_mode: "list".to_string(),
             city: None,
+            monitor_id: None,
         },
         PanelConfig {
             id: "documents".to_string(),
@@ -454,6 +473,7 @@ pub fn build_default_layout() -> AppLayout {
             folder_path: None,
             view_mode: "grid".to_string(),
             city: None,
+            monitor_id: None,
         },
         default_panel_for_kind(PanelKind::CalendarTasks, "calendar".to_string()),
         default_panel_for_kind(PanelKind::ClockWeather, "clock-weather".to_string()),
@@ -503,6 +523,7 @@ pub fn build_default_layout() -> AppLayout {
         recent_launched: vec![],
         clipboard_history: vec![],
         favorites_dock: build_default_favorites_dock(),
+        quick_actions: default_quick_actions(),
         profiles,
         active_profile_id: Some("default".to_string()),
         hide_native_icons: false,

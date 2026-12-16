@@ -35,7 +35,7 @@ pub fn draw_widget_body(
         PanelKind::ClockWeather => clock_weather::draw(p, body, panel, state, theme, hovered_pt, hits),
         PanelKind::SystemMonitor => system_monitor::draw(p, body, state, theme),
         PanelKind::Battery => battery::draw(p, body, state, theme),
-        PanelKind::QuickDock => quick_dock::draw(p, body, theme, hovered_pt, hits),
+        PanelKind::QuickDock => quick_dock::draw(p, body, state, theme, hovered_pt, hits),
         PanelKind::MediaControl => media_control::draw(p, body, state, theme, hovered_pt, hits),
         PanelKind::PomodoroTimer => pomodoro::draw(p, body, state, theme, hovered_pt, hits),
         PanelKind::RecentItems => recent_items::draw(p, body, &panel.id, state, theme, hovered_pt, hits),

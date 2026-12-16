@@ -3,10 +3,15 @@ use windows::{
     core::{w, PCWSTR},
     Win32::{
         Foundation::{BOOL, HWND, LPARAM, POINT, RECT},
-        Graphics::Dwm::{
-            DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CLOAKED,
-            DWMWA_COLOR_NONE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
-            DWMWCP_DONOTROUND, DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE,
+        Graphics::{
+            Dwm::{
+                DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CLOAKED,
+                DWMWA_COLOR_NONE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+                DWMWCP_DONOTROUND, DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE,
+            },
+            Gdi::{
+                EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
+            },
         },
         System::{
             Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER},
@@ -16,14 +21,18 @@ use windows::{
         UI::{
             Controls::Dialogs::{ChooseColorW, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW},
             HiDpi::{
-                GetDpiForWindow, SetProcessDpiAwarenessContext,
-                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+                GetDpiForMonitor, GetDpiForWindow, SetProcessDpiAwarenessContext,
+                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI,
+            },
+            Input::KeyboardAndMouse::{
+                GetKeyState, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT,
+                MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
             },
             Shell::{
-                Common::COMDLG_FILTERSPEC, FileOpenDialog, IFileOpenDialog, SHAppBarMessage,
-                ShellExecuteW, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETSTATE,
-                ABM_GETTASKBARPOS, ABS_AUTOHIDE, APPBARDATA, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS,
-                SIGDN_FILESYSPATH,
+                Common::COMDLG_FILTERSPEC, FileOpenDialog, FileSaveDialog, IFileOpenDialog,
+                IFileSaveDialog, SHAppBarMessage, ShellExecuteW, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT,
+                ABE_TOP, ABM_GETSTATE, ABM_GETTASKBARPOS, ABS_AUTOHIDE, APPBARDATA,
+                FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
             },
             WindowsAndMessaging::{
                 EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos,
@@ -473,6 +482,209 @@ pub fn get_primary_work_area_px(scale: f64, min_autohide_dp: u32) -> (f64, f64, 
     (0.0, 0.0, 1920.0, 1032.0)
 }
 
+#[derive(Debug, Clone)]
+pub struct MonitorInfo {
+    pub id: String,
+    pub index: usize,
+    pub label: String,
+    pub is_primary: bool,
+    pub work_x_px: i32,
+    pub work_y_px: i32,
+    pub work_w_px: i32,
+    pub work_h_px: i32,
+    pub mon_x_px: i32,
+    pub mon_y_px: i32,
+    pub mon_w_px: i32,
+    pub mon_h_px: i32,
+    pub scale: f64,
+}
+
+/// Enumerates all connected monitors with their physical work-area rectangles and per-monitor DPI.
+/// Primary monitor is always sorted first (index 0); remaining monitors are sorted left-to-right.
+pub fn enumerate_monitors(min_autohide_dp: u32) -> Vec<MonitorInfo> {
+    struct RawMon {
+        id: String,
+        is_primary: bool,
+        rc_work: RECT,
+        rc_mon: RECT,
+        scale: f64,
+    }
+
+    unsafe extern "system" fn enum_mon_cb(
+        hmon: HMONITOR,
+        _hdc: HDC,
+        _rc: *mut RECT,
+        lparam: LPARAM,
+    ) -> BOOL {
+        let list = &mut *(lparam.0 as *mut Vec<RawMon>);
+        let mut info = MONITORINFOEXW {
+            monitorInfo: MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFOEXW>() as u32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        if GetMonitorInfoW(hmon, &mut info as *mut MONITORINFOEXW as *mut MONITORINFO).as_bool() {
+            let end = info
+                .szDevice
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(info.szDevice.len());
+            let id = String::from_utf16_lossy(&info.szDevice[..end]);
+            const MONITORINFOF_PRIMARY: u32 = 1;
+            let is_primary = (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0;
+
+            let mut dpix: u32 = 96;
+            let mut dpiy: u32 = 96;
+            let scale = if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpix, &mut dpiy).is_ok()
+                && dpix > 0
+            {
+                dpix as f64 / 96.0
+            } else {
+                1.0
+            };
+
+            list.push(RawMon {
+                id,
+                is_primary,
+                rc_work: info.monitorInfo.rcWork,
+                rc_mon: info.monitorInfo.rcMonitor,
+                scale,
+            });
+        }
+        BOOL(1)
+    }
+
+    let mut raw: Vec<RawMon> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            HDC::default(),
+            None,
+            Some(enum_mon_cb),
+            LPARAM(&mut raw as *mut Vec<RawMon> as isize),
+        );
+    }
+
+    // Check global auto-hide taskbar state once
+    let (is_autohide, tb_edge, tb_w_px, tb_h_px) = unsafe {
+        let mut state_abd = APPBARDATA {
+            cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+            ..Default::default()
+        };
+        let state = SHAppBarMessage(ABM_GETSTATE, &mut state_abd);
+        let ah = (state & (ABS_AUTOHIDE as usize)) != 0;
+        if ah {
+            let mut pos_abd = APPBARDATA {
+                cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+                ..Default::default()
+            };
+            if SHAppBarMessage(ABM_GETTASKBARPOS, &mut pos_abd) != 0 {
+                let tb = pos_abd.rc;
+                (
+                    true,
+                    pos_abd.uEdge,
+                    (tb.right - tb.left).abs() as f64,
+                    (tb.bottom - tb.top).abs() as f64,
+                )
+            } else {
+                (true, ABE_BOTTOM, 48.0, 48.0)
+            }
+        } else {
+            (false, ABE_BOTTOM, 0.0, 0.0)
+        }
+    };
+
+    raw.sort_by(|a, b| {
+        b.is_primary
+            .cmp(&a.is_primary)
+            .then_with(|| a.rc_mon.left.cmp(&b.rc_mon.left))
+            .then_with(|| a.rc_mon.top.cmp(&b.rc_mon.top))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+
+    let mut out = Vec::with_capacity(raw.len());
+    for (idx, m) in raw.into_iter().enumerate() {
+        let mut wx = m.rc_work.left as f64;
+        let mut wy = m.rc_work.top as f64;
+        let mut ww = (m.rc_work.right - m.rc_work.left) as f64;
+        let mut wh = (m.rc_work.bottom - m.rc_work.top) as f64;
+
+        if is_autohide {
+            let strip = if min_autohide_dp > 0 {
+                let min_px = (min_autohide_dp as f64 * m.scale.max(1.0)).round();
+                match tb_edge {
+                    ABE_LEFT | ABE_RIGHT => tb_w_px.max(min_px),
+                    _ => tb_h_px.max(min_px),
+                }
+            } else {
+                2.0
+            };
+            if m.is_primary {
+                match tb_edge {
+                    ABE_BOTTOM => wh = (wh - strip).max(200.0),
+                    ABE_TOP => {
+                        wy += strip;
+                        wh = (wh - strip).max(200.0);
+                    }
+                    ABE_LEFT => {
+                        wx += strip;
+                        ww = (ww - strip).max(200.0);
+                    }
+                    ABE_RIGHT => ww = (ww - strip).max(200.0),
+                    _ => wh = (wh - strip).max(200.0),
+                }
+            } else {
+                // Leave a small strip on the bottom edge of secondary monitors when auto-hide
+                // taskbar is active so Shell_SecondaryTrayWnd hover activation still works.
+                wh = (wh - strip).max(200.0);
+            }
+        }
+
+        let label = if m.is_primary {
+            format!("Monitor {} (Primární)", idx + 1)
+        } else {
+            format!("Monitor {}", idx + 1)
+        };
+
+        out.push(MonitorInfo {
+            id: m.id,
+            index: idx,
+            label,
+            is_primary: m.is_primary,
+            work_x_px: wx.round() as i32,
+            work_y_px: wy.round() as i32,
+            work_w_px: ww.round().max(200.0) as i32,
+            work_h_px: wh.round().max(200.0) as i32,
+            mon_x_px: m.rc_mon.left,
+            mon_y_px: m.rc_mon.top,
+            mon_w_px: (m.rc_mon.right - m.rc_mon.left).max(200),
+            mon_h_px: (m.rc_mon.bottom - m.rc_mon.top).max(200),
+            scale: m.scale,
+        });
+    }
+
+    if out.is_empty() {
+        let (wx, wy, ww, wh) = get_primary_work_area_px(1.0, min_autohide_dp);
+        out.push(MonitorInfo {
+            id: r"\\.\DISPLAY1".to_string(),
+            index: 0,
+            label: "Monitor 1 (Primární)".to_string(),
+            is_primary: true,
+            work_x_px: wx as i32,
+            work_y_px: wy as i32,
+            work_w_px: ww as i32,
+            work_h_px: wh as i32,
+            mon_x_px: wx as i32,
+            mon_y_px: wy as i32,
+            mon_w_px: ww as i32,
+            mon_h_px: wh as i32,
+            scale: 1.0,
+        });
+    }
+
+    out
+}
+
 /// Detects whether an auto-hide Windows taskbar (`Shell_TrayWnd`) is currently popped up.
 ///
 /// IMPORTANT: `SHAppBarMessage` sends synchronous cross-process IPC directly to `Shell_TrayWnd`
@@ -791,5 +1003,152 @@ pub fn pick_color_dialog(owner: HWND, initial_rgb: (u8, u8, u8)) -> Option<Strin
         Some(format!("#{:02x}{:02x}{:02x}", r, g, b))
     } else {
         None
+    }
+}
+
+/// Native Windows Save/Open dialog for exporting or importing `layout.json` backups.
+pub fn pick_json_file_dialog(owner: HWND, save: bool) -> Option<String> {
+    unsafe {
+        let filters = [COMDLG_FILTERSPEC {
+            pszName: w!("DesktopOrganizer rozložení (*.json)"),
+            pszSpec: w!("*.json"),
+        }];
+        if save {
+            let dialog: IFileSaveDialog =
+                CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            let mut opts = dialog.GetOptions().ok()?;
+            opts |= FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT;
+            let _ = dialog.SetOptions(opts);
+            let _ = dialog.SetFileTypes(&filters);
+            let _ = dialog.SetDefaultExtension(w!("json"));
+            let _ = dialog.SetFileName(w!("DesktopOrganizer-backup.json"));
+            dialog.Show(owner).ok()?;
+            let item = dialog.GetResult().ok()?;
+            let pwstr = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+            let result = pwstr.to_string().ok();
+            CoTaskMemFree(Some(pwstr.0 as *const c_void));
+            result
+        } else {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            let mut opts = dialog.GetOptions().ok()?;
+            opts |= FOS_FORCEFILESYSTEM;
+            let _ = dialog.SetOptions(opts);
+            let _ = dialog.SetFileTypes(&filters);
+            dialog.Show(owner).ok()?;
+            let item = dialog.GetResult().ok()?;
+            let pwstr = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+            let result = pwstr.to_string().ok();
+            CoTaskMemFree(Some(pwstr.0 as *const c_void));
+            result
+        }
+    }
+}
+
+/// Parses a human-readable hotkey string (e.g. `"Ctrl+Alt+P"`, `"Ctrl+Shift+F9"`)
+/// into Win32 `(HOT_KEY_MODIFIERS, virtual_key)`.
+pub fn parse_hotkey_spec(spec: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut mods = MOD_NOREPEAT;
+    let mut vk: Option<u32> = None;
+    for raw in trimmed.split('+') {
+        let tok = raw.trim().to_ascii_uppercase();
+        match tok.as_str() {
+            "CTRL" | "CONTROL" => mods |= MOD_CONTROL,
+            "ALT" => mods |= MOD_ALT,
+            "SHIFT" => mods |= MOD_SHIFT,
+            "WIN" | "SUPER" => mods |= MOD_WIN,
+            "SPACE" => vk = Some(0x20),
+            "TAB" => vk = Some(0x09),
+            "HOME" => vk = Some(0x24),
+            "END" => vk = Some(0x23),
+            "INS" | "INSERT" => vk = Some(0x2D),
+            "DEL" | "DELETE" => vk = Some(0x2E),
+            "PGUP" | "PAGEUP" => vk = Some(0x21),
+            "PGDN" | "PAGEDOWN" => vk = Some(0x22),
+            s if s.starts_with('F') && s.len() >= 2 => {
+                if let Ok(n) = s[1..].parse::<u32>() {
+                    if (1..=12).contains(&n) {
+                        vk = Some(0x6F + n);
+                    }
+                }
+            }
+            s if s.len() == 1 => {
+                let b = s.as_bytes()[0];
+                if b.is_ascii_uppercase() || b.is_ascii_digit() {
+                    vk = Some(b as u32);
+                }
+            }
+            _ => {}
+        }
+    }
+    vk.map(|k| (mods, k))
+}
+
+/// Formats a Win32 `WM_KEYDOWN` virtual key + current modifier key states into a hotkey spec
+/// (e.g. `"Ctrl+Alt+D"`). Returns `None` for bare modifier keys or unsupported keys.
+pub fn format_hotkey_from_vk(vk: u32) -> Option<String> {
+    // Ignore bare modifier presses
+    if matches!(vk, 0x10..=0x12 | 0xA0..=0xA5 | 0x5B | 0x5C) {
+        return None;
+    }
+    let key_name: String = match vk {
+        0x30..=0x39 => ((vk as u8) as char).to_string(),
+        0x41..=0x5A => ((vk as u8) as char).to_string(),
+        0x70..=0x7B => format!("F{}", vk - 0x6F),
+        0x20 => "Space".to_string(),
+        0x24 => "Home".to_string(),
+        0x23 => "End".to_string(),
+        0x2D => "Insert".to_string(),
+        0x2E => "Delete".to_string(),
+        0x21 => "PageUp".to_string(),
+        0x22 => "PageDown".to_string(),
+        _ => return None,
+    };
+
+    let (ctrl, alt, shift) = unsafe {
+        (
+            (GetKeyState(0x11) as u16 & 0x8000) != 0,
+            (GetKeyState(0x12) as u16 & 0x8000) != 0,
+            (GetKeyState(0x10) as u16 & 0x8000) != 0,
+        )
+    };
+    // Require at least one modifier (or an F-key) so normal typing is never hijacked
+    let is_fkey = (0x70..=0x7B).contains(&vk);
+    if !ctrl && !alt && !shift && !is_fkey {
+        return None;
+    }
+
+    let mut parts = Vec::new();
+    if ctrl {
+        parts.push("Ctrl");
+    }
+    if alt {
+        parts.push("Alt");
+    }
+    if shift {
+        parts.push("Shift");
+    }
+    parts.push(&key_name);
+    Some(parts.join("+"))
+}
+
+pub fn register_global_hotkey(hwnd: HWND, id: i32, spec: &str) -> bool {
+    unsafe {
+        let _ = UnregisterHotKey(hwnd, id);
+        if let Some((mods, vk)) = parse_hotkey_spec(spec) {
+            RegisterHotKey(hwnd, id, mods, vk).is_ok()
+        } else {
+            false
+        }
+    }
+}
+
+pub fn unregister_global_hotkey(hwnd: HWND, id: i32) {
+    unsafe {
+        let _ = UnregisterHotKey(hwnd, id);
     }
 }

@@ -39,6 +39,14 @@ pub fn run_quick_action(action: &str) -> Result<(), String> {
             }
             Ok(())
         }
+        other if other.starts_with("custom:") => {
+            let target = other.trim_start_matches("custom:").trim();
+            if target.is_empty() {
+                Err("Prázdný cíl vlastní akce".to_string())
+            } else {
+                win32_desktop::open_path_with_shell(target)
+            }
+        }
         _ => Err(format!("Neznámá akce: {}", action)),
     }
 }
