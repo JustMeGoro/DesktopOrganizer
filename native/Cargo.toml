@@ -1,12 +1,12 @@
 [package]
 name = "desktop-organizer-native"
-version = "2.0.9"
+version = "2.1.1"
 description = "Ultra-lightweight pure-Rust Win32/Direct2D/DirectComposition desktop organizer for Windows 11"
 authors = ["Adrian"]
 edition = "2021"
 
 [[bin]]
-name = "DesktopOrganizer-v2-0-9"
+name = "DesktopOrganizer-v2-1-1"
 path = "src/main.rs"
 
 [dependencies]

@@ -191,6 +191,16 @@ pub struct AppearanceSettings {
     pub header_style: String,
     #[serde(default = "default_true")]
     pub show_battery_in_monitor: bool,
+    #[serde(default = "default_true")]
+    pub show_disks_in_monitor: bool,
+    #[serde(default)]
+    pub show_temp_in_monitor: bool,
+    #[serde(default)]
+    pub show_gpu_in_monitor: bool,
+    #[serde(default)]
+    pub show_network_in_monitor: bool,
+    #[serde(default)]
+    pub show_uptime_in_monitor: bool,
     #[serde(default)]
     pub lock_layout: bool,
     #[serde(default = "default_true")]
@@ -207,6 +217,8 @@ pub struct AppearanceSettings {
     pub show_grid_overlay: bool,
     #[serde(default = "default_taskbar_padding")]
     pub taskbar_padding: u32,
+    #[serde(default = "default_true")]
+    pub taskbar_reactive_enabled: bool,
     #[serde(default = "default_taskbar_anim_in_ms")]
     pub taskbar_anim_in_ms: u32,
     #[serde(default = "default_taskbar_anim_out_ms")]
@@ -241,6 +253,11 @@ impl Default for AppearanceSettings {
             grid_density: default_grid_density(),
             header_style: default_header_style(),
             show_battery_in_monitor: true,
+            show_disks_in_monitor: true,
+            show_temp_in_monitor: false,
+            show_gpu_in_monitor: false,
+            show_network_in_monitor: false,
+            show_uptime_in_monitor: false,
             lock_layout: false,
             grid_snap_enabled: true,
             grid_columns: default_grid_columns(),
@@ -249,6 +266,7 @@ impl Default for AppearanceSettings {
             grid_margin: default_grid_margin(),
             show_grid_overlay: false,
             taskbar_padding: default_taskbar_padding(),
+            taskbar_reactive_enabled: true,
             taskbar_anim_in_ms: default_taskbar_anim_in_ms(),
             taskbar_anim_out_ms: default_taskbar_anim_out_ms(),
             start_with_windows: false,
@@ -367,6 +385,11 @@ pub struct SystemStats {
     pub ram_percent: f64,
     pub disks: Vec<DiskStat>,
     pub battery: BatteryStat,
+    pub temp_celsius: Option<f32>,
+    pub gpu_percent: Option<f32>,
+    pub net_down_kbps: f64,
+    pub net_up_kbps: f64,
+    pub uptime_secs: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

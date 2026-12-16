@@ -422,20 +422,33 @@ fn start_click_through_worker(
                 continue;
             }
 
-            // Reactive auto-hide taskbar detector (~25ms cadence, zero IPC to Shell_TrayWnd!)
+            // Reactive auto-hide taskbar detector (~12ms cadence, zero IPC to Shell_TrayWnd!)
             let (is_autohide, tb_edge, tb_intr_px) = if !snap.peek_mode {
                 let (ah, edge, intr_px) = get_autohide_taskbar_intrusion_px();
-                let intr_i = intr_px.round() as i32;
-                if edge != last_tb_edge || intr_i != last_tb_px {
-                    last_tb_edge = edge;
-                    last_tb_px = intr_i;
+                if snap.taskbar_reactive {
+                    let intr_i = intr_px.round() as i32;
+                    if edge != last_tb_edge || intr_i != last_tb_px {
+                        last_tb_edge = edge;
+                        last_tb_px = intr_i;
+                        let canvas_h = HWND(hwnd_raw as *mut std::ffi::c_void);
+                        unsafe {
+                            let _ = PostMessageW(
+                                canvas_h,
+                                WM_APP_TASKBAR_CHANGED,
+                                WPARAM(edge as usize),
+                                LPARAM(intr_i as isize),
+                            );
+                        }
+                    }
+                } else if last_tb_px != 0 {
+                    last_tb_px = 0;
                     let canvas_h = HWND(hwnd_raw as *mut std::ffi::c_void);
                     unsafe {
                         let _ = PostMessageW(
                             canvas_h,
                             WM_APP_TASKBAR_CHANGED,
                             WPARAM(edge as usize),
-                            LPARAM(intr_i as isize),
+                            LPARAM(0),
                         );
                     }
                 }
@@ -2279,6 +2292,36 @@ impl DesktopApp {
                 self.state.mark_dirty();
                 self.sync_all_panels();
             }
+            SettingsAction::ToggleDisksInMonitor => {
+                self.state.layout.settings.show_disks_in_monitor =
+                    !self.state.layout.settings.show_disks_in_monitor;
+                self.state.mark_dirty();
+                self.sync_all_panels();
+            }
+            SettingsAction::ToggleTempInMonitor => {
+                self.state.layout.settings.show_temp_in_monitor =
+                    !self.state.layout.settings.show_temp_in_monitor;
+                self.state.mark_dirty();
+                self.sync_all_panels();
+            }
+            SettingsAction::ToggleGpuInMonitor => {
+                self.state.layout.settings.show_gpu_in_monitor =
+                    !self.state.layout.settings.show_gpu_in_monitor;
+                self.state.mark_dirty();
+                self.sync_all_panels();
+            }
+            SettingsAction::ToggleNetworkInMonitor => {
+                self.state.layout.settings.show_network_in_monitor =
+                    !self.state.layout.settings.show_network_in_monitor;
+                self.state.mark_dirty();
+                self.sync_all_panels();
+            }
+            SettingsAction::ToggleUptimeInMonitor => {
+                self.state.layout.settings.show_uptime_in_monitor =
+                    !self.state.layout.settings.show_uptime_in_monitor;
+                self.state.mark_dirty();
+                self.sync_all_panels();
+            }
             SettingsAction::ToggleScheduleMode => {
                 let s = &mut self.state.layout.settings;
                 s.schedule_display_mode = if s.schedule_display_mode == "image" {
@@ -2384,6 +2427,19 @@ impl DesktopApp {
                 self.state.layout.settings.taskbar_padding = v.min(96);
                 self.state.mark_dirty();
                 self.sync_work_area();
+            }
+            SettingsAction::ToggleTaskbarReactive => {
+                let next = !self.state.layout.settings.taskbar_reactive_enabled;
+                self.state.layout.settings.taskbar_reactive_enabled = next;
+                if !next {
+                    self.taskbar_intrusion_cur = 0.0;
+                    self.taskbar_anim_from = 0.0;
+                    self.taskbar_anim_to = 0.0;
+                    self.taskbar_anim_active = false;
+                }
+                self.state.mark_dirty();
+                self.sync_all_panels();
+                self.sync_hit_snapshot();
             }
             SettingsAction::SetTaskbarAnimInMs(ms) => {
                 self.state.layout.settings.taskbar_anim_in_ms = ms.clamp(60, 600);

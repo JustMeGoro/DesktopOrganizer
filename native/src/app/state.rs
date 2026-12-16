@@ -10,7 +10,10 @@ use crate::core::{
         SystemStats, WeatherData,
     },
     store::{load_or_create_layout, save_layout},
-    system_info::get_system_stats,
+    system_info::{
+        get_system_stats, get_system_stats_with_flags, SYS_EXTRA_GPU, SYS_EXTRA_NET,
+        SYS_EXTRA_TEMP, SYS_EXTRA_UPTIME,
+    },
     weather::fetch_weather_for_city,
 };
 use crate::ui::text_input::ActiveInput;
@@ -19,7 +22,7 @@ use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU8, Ordering},
     mpsc::{self, Receiver, Sender},
     Arc, Mutex,
 };
@@ -104,6 +107,7 @@ impl PomodoroState {
 pub struct HitSnapshot {
     pub panels_visible: bool,
     pub peek_mode: bool,
+    pub taskbar_reactive: bool,
     pub interactive_override: bool,
     pub work_x: f64,
     pub work_y: f64,
@@ -147,6 +151,7 @@ pub struct RuntimeState {
     pub canvas_hwnd: isize,
     pub paused: Arc<AtomicBool>,
     pub has_sys_panel: Arc<AtomicBool>,
+    pub sys_extra_flags: Arc<AtomicU8>,
     pub has_clip_panel: Arc<AtomicBool>,
     pub hit_snapshot: Arc<Mutex<HitSnapshot>>,
     watchers: Vec<RecommendedWatcher>,
@@ -188,6 +193,7 @@ impl RuntimeState {
             canvas_hwnd: 0,
             paused: Arc::new(AtomicBool::new(false)),
             has_sys_panel: Arc::new(AtomicBool::new(false)),
+            sys_extra_flags: Arc::new(AtomicU8::new(0)),
             has_clip_panel: Arc::new(AtomicBool::new(false)),
             hit_snapshot: Arc::new(Mutex::new(HitSnapshot::default())),
             watchers: Vec::new(),
@@ -232,6 +238,13 @@ impl RuntimeState {
             .iter()
             .any(|p| p.kind == PanelKind::ClipboardHistory);
         self.has_sys_panel.store(has_sys, Ordering::Relaxed);
+        let s = &self.layout.settings;
+        let mut flags = 0u8;
+        if s.show_temp_in_monitor { flags |= SYS_EXTRA_TEMP; }
+        if s.show_gpu_in_monitor { flags |= SYS_EXTRA_GPU; }
+        if s.show_network_in_monitor { flags |= SYS_EXTRA_NET; }
+        if s.show_uptime_in_monitor { flags |= SYS_EXTRA_UPTIME; }
+        self.sys_extra_flags.store(flags, Ordering::Relaxed);
         self.has_clip_panel.store(has_clip, Ordering::Relaxed);
 
         // Lazily start the event-driven WinRT SMTC MediaWorker only when MediaControl is active!
@@ -263,6 +276,7 @@ impl RuntimeState {
         let hwnd_raw = self.canvas_hwnd;
         let paused = Arc::clone(&self.paused);
         let has_sys = Arc::clone(&self.has_sys_panel);
+        let sys_extra = Arc::clone(&self.sys_extra_flags);
         let has_clip = Arc::clone(&self.has_clip_panel);
         std::thread::spawn(move || {
             let mut last_clip_seq = sequence_number();
@@ -286,7 +300,7 @@ impl RuntimeState {
                 }
 
                 if tick % 2 == 0 && has_sys.load(Ordering::Relaxed) {
-                    let stats = get_system_stats();
+                    let stats = get_system_stats_with_flags(sys_extra.load(Ordering::Relaxed));
                     Self::post_bg(&tx, hwnd_raw, BgEvent::SystemStatsUpdated(stats));
                 }
             }
@@ -532,6 +546,7 @@ impl RuntimeState {
         if let Ok(mut snap) = self.hit_snapshot.lock() {
             snap.panels_visible = self.layout.panels_visible;
             snap.peek_mode = peek_mode;
+            snap.taskbar_reactive = self.layout.settings.taskbar_reactive_enabled;
             snap.interactive_override = interactive_override;
             snap.work_x = work_x;
             snap.work_y = work_y;

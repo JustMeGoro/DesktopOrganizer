@@ -35,6 +35,11 @@ pub enum SettingsAction {
     ToggleWidget(PanelKind),
     ToggleWidgetConfig(PanelKind),
     ToggleBatteryInMonitor,
+    ToggleDisksInMonitor,
+    ToggleTempInMonitor,
+    ToggleGpuInMonitor,
+    ToggleNetworkInMonitor,
+    ToggleUptimeInMonitor,
     ToggleScheduleMode,
     PickScheduleImage,
     FocusIcsUrl,
@@ -52,6 +57,7 @@ pub enum SettingsAction {
     SetGridGap(u32),
     SetGridMargin(u32),
     SetTaskbarPadding(u32),
+    ToggleTaskbarReactive,
     SetTaskbarAnimInMs(u32),
     SetTaskbarAnimOutMs(u32),
     AutoPackPanels,
@@ -829,7 +835,7 @@ fn draw_tab_widgets(
         let box_w = content.w;
         let hdr_h = 30.0;
         let inner_h = match cfg_kind {
-            PanelKind::SystemMonitor => 56.0,
+            PanelKind::SystemMonitor => 316.0,
             PanelKind::CalendarTasks => 66.0,
             PanelKind::SchoolSchedule => 98.0,
             _ => 0.0,
@@ -873,13 +879,54 @@ fn draw_tab_widgets(
 
             match cfg_kind {
                 PanelKind::SystemMonitor => {
+                    let s = &state.layout.settings;
                     draw_toggle_row(
                         p, ix, &mut iy, iw,
                         "Zobrazit baterii ve Stavu počítače",
                         "Vypni, pokud používáš samostatný widget Baterie",
-                        state.layout.settings.show_battery_in_monitor,
+                        s.show_battery_in_monitor,
                         hovered, card_bg, card_hov, accent, text_pri, text_mut,
                         SettingsAction::ToggleBatteryInMonitor, hits,
+                    );
+                    draw_toggle_row(
+                        p, ix, &mut iy, iw,
+                        "Zobrazit disky (C:, D:, …)",
+                        "Obsazené místo pevných disků v GB",
+                        s.show_disks_in_monitor,
+                        hovered, card_bg, card_hov, accent, text_pri, text_mut,
+                        SettingsAction::ToggleDisksInMonitor, hits,
+                    );
+                    draw_toggle_row(
+                        p, ix, &mut iy, iw,
+                        "Zobrazit teplotu (CPU / systém)",
+                        "Teplotní senzory systému (°C) bez nároků na RAM",
+                        s.show_temp_in_monitor,
+                        hovered, card_bg, card_hov, accent, text_pri, text_mut,
+                        SettingsAction::ToggleTempInMonitor, hits,
+                    );
+                    draw_toggle_row(
+                        p, ix, &mut iy, iw,
+                        "Zobrazit využití grafiky (GPU)",
+                        "Aktuální 3D zatížení grafické karty v %",
+                        s.show_gpu_in_monitor,
+                        hovered, card_bg, card_hov, accent, text_pri, text_mut,
+                        SettingsAction::ToggleGpuInMonitor, hits,
+                    );
+                    draw_toggle_row(
+                        p, ix, &mut iy, iw,
+                        "Zobrazit síťový provoz (↓ / ↑)",
+                        "Aktuální rychlost stahování a odesílání dat",
+                        s.show_network_in_monitor,
+                        hovered, card_bg, card_hov, accent, text_pri, text_mut,
+                        SettingsAction::ToggleNetworkInMonitor, hits,
+                    );
+                    draw_toggle_row(
+                        p, ix, &mut iy, iw,
+                        "Zobrazit dobu běhu počítače (Uptime)",
+                        "Jak dlouho je systém zapnutý od posledního startu",
+                        s.show_uptime_in_monitor,
+                        hovered, card_bg, card_hov, accent, text_pri, text_mut,
+                        SettingsAction::ToggleUptimeInMonitor, hits,
                     );
                 }
                 PanelKind::CalendarTasks => {
@@ -1092,31 +1139,41 @@ fn draw_tab_grid(
     *y += grid_card_h + 12.0;
 
     // 2. Reactive auto-hide taskbar card
-    let tb_card_h = 226.0;
+    let tb_card_h = if s.taskbar_reactive_enabled { 278.0 } else { 162.0 };
     let (tx, mut ty, tw) = draw_group_box(
         p, content.x, *y, content.w, tb_card_h, "Hlavní panel (automatické skrývání)", border, text_pri,
+    );
+    draw_toggle_row(
+        p, tx, &mut ty, tw,
+        "Reaktivní animace při vyjetí lišty",
+        "Plynule zmenší spodní panely, když vyjede skrytý hlavní panel",
+        s.taskbar_reactive_enabled,
+        hovered, inner_bg, card_hov, accent, text_pri, text_mut,
+        SettingsAction::ToggleTaskbarReactive, hits,
     );
     draw_slider_row(
         p, tx, &mut ty, tw, "Rezerva pro skrytý hlavní panel", &format!("{} px", s.taskbar_padding),
         (s.taskbar_padding as f32) / 96.0, SliderKind::TaskbarPadding,
         inner_bg, accent, text_pri, text_sec, hits,
     );
-    draw_slider_row(
-        p, tx, &mut ty, tw,
-        "Rychlost vysunutí lišty (zmenšení panelů)",
-        &format!("{} ms", s.taskbar_anim_in_ms),
-        (s.taskbar_anim_in_ms.saturating_sub(60) as f32) / 540.0,
-        SliderKind::TaskbarAnimInMs,
-        inner_bg, accent, text_pri, text_sec, hits,
-    );
-    draw_slider_row(
-        p, tx, &mut ty, tw,
-        "Rychlost zasunutí lišty (návrat panelů)",
-        &format!("{} ms", s.taskbar_anim_out_ms),
-        (s.taskbar_anim_out_ms.saturating_sub(60) as f32) / 540.0,
-        SliderKind::TaskbarAnimOutMs,
-        inner_bg, accent, text_pri, text_sec, hits,
-    );
+    if s.taskbar_reactive_enabled {
+        draw_slider_row(
+            p, tx, &mut ty, tw,
+            "Rychlost vysunutí lišty (zmenšení panelů)",
+            &format!("{} ms", s.taskbar_anim_in_ms),
+            (s.taskbar_anim_in_ms.saturating_sub(60) as f32) / 540.0,
+            SliderKind::TaskbarAnimInMs,
+            inner_bg, accent, text_pri, text_sec, hits,
+        );
+        draw_slider_row(
+            p, tx, &mut ty, tw,
+            "Rychlost zasunutí lišty (návrat panelů)",
+            &format!("{} ms", s.taskbar_anim_out_ms),
+            (s.taskbar_anim_out_ms.saturating_sub(60) as f32) / 540.0,
+            SliderKind::TaskbarAnimOutMs,
+            inner_bg, accent, text_pri, text_sec, hits,
+        );
+    }
     *y += tb_card_h + 12.0;
 }
 

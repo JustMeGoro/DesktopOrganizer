@@ -59,6 +59,9 @@ pub enum LucideIcon {
     Zap,
     Calendar,
     Grid3x3,
+    Thermometer,
+    Wifi,
+    Clock,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -369,6 +372,19 @@ pub fn icon_primitives(icon: LucideIcon) -> &'static [Prim] {
             Prim::Path("M3 15h18"),
             Prim::Path("M9 3v18"),
             Prim::Path("M15 3v18"),
+        ],
+        LucideIcon::Thermometer => &[
+            Prim::Path("M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"),
+        ],
+        LucideIcon::Wifi => &[
+            Prim::Path("M12 20h.01"),
+            Prim::Path("M2 8.82a15 15 0 0 1 20 0"),
+            Prim::Path("M5 12.859a10 10 0 0 1 14 0"),
+            Prim::Path("M8.5 16.429a5 5 0 0 1 7 0"),
+        ],
+        LucideIcon::Clock => &[
+            Prim::Circle(12_f32, 12_f32, 10_f32),
+            Prim::Polyline(&[(12_f32, 6_f32), (12_f32, 12_f32), (16_f32, 14_f32)]),
         ],
     }
 }
